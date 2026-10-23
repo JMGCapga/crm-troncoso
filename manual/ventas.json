@@ -298,11 +298,12 @@
      "t": "En **Notas de Venta**, toca **Cancelar** en la fila de la nota (4 en la captura de la lista)."
     },
     {
-     "t": "Escribe el **motivo** y confirma. El sistema regresa los productos al inventario y la nota queda como Cancelada."
+     "t": "Escribe el **motivo** y confirma. El sistema regresa los productos al inventario y la nota queda como Cancelada. Si la nota se había pagado (en todo o en parte) con **saldo a favor** de una nota de crédito, ese saldo **regresa al cliente** y lo puede usar en su próxima compra. El sistema lo avisa al confirmar y al terminar."
     }
    ],
    "cuidado": [
-    "Cancela solo si el pedido todavía no sale. Si ya se entregó o el cliente quiere devolver, avisa a Viridiana: las devoluciones van con la nota original y dentro de 5 días hábiles."
+    "Cancela solo si el pedido todavía no sale. Si ya se entregó o el cliente quiere devolver, avisa a Viridiana: las devoluciones van con la nota original y dentro de 5 días hábiles.",
+    "El saldo a favor regresa solo; **el dinero que el cliente pagó en efectivo, tarjeta o transferencia no se devuelve solo**: eso lo resuelve Viridiana."
    ],
    "ayuda": "Devoluciones y notas de crédito: Viridiana."
   },

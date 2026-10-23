@@ -13672,26 +13672,35 @@ function abrirDetalleTicket(docId) {
 }
 
 function cancelarTicket(docId) {
-  if(!confirm('¿Cancelar este ticket? Se revertirá el inventario.')) return;
   var t = ticketsCache.find(function(x){ return x._docId === docId; });
   if(!t || !db) return;
-  var batch = db.batch();
-  batch.update(db.collection('tickets').doc(docId), { status: 'cancelado' });
-  aplicarDeltasEnBatch(batch, t.inventarioDeltas || {}, +1);
-  batch.commit().then(function(){
-    actualizarCacheLocalInventario(t.inventarioDeltas || {}, +1);
-    t.status = 'cancelado';
-    // Cancelar la cuenta por cobrar ligada, si quedó saldo pendiente —
-    // mismo criterio que cancelarPedido().
-    return db.collection('cuentas_cobrar').where('pedidoId','==',docId).get().then(function(snap){
-      if(snap.empty) return;
-      var batch2 = db.batch();
-      snap.forEach(function(d){ batch2.update(d.ref, { estado: 'cancelada' }); });
-      return batch2.commit();
+  if(t.status === 'cancelado') { showToast('Ese ticket ya está cancelado'); return; }
+  if(!confirm('¿Cancelar este ticket? Se revertirá el inventario.' + (corteNum(t.saldoFavorAplicado) > 0.004 ? '\n\nSe pagó con saldo a favor (' + fmtMoney(t.saldoFavorAplicado) + '): al cancelarlo ese saldo regresa al cliente.' : ''))) return;
+  prepararRestitucionSaldoFavor(t, docId).then(function(rest){
+    if(rest && rest.sinCliente && !confirm('Este ticket se pagó con ' + fmtMoney(rest.monto) + ' de saldo a favor, pero no se encontró a qué cliente regresarlo.\nSi lo cancelas, el saldo NO se devuelve solo (avísale a José Manuel).\n¿Cancelar de todos modos?')) return;
+    if(rest && rest.sinCliente) rest = null;
+    var batch = db.batch();
+    var payload = { status: 'cancelado' };
+    if(rest) { payload.saldoFavorRestituido = rest.monto; payload.saldoFavorRestituidoEl = Date.now(); }
+    batch.update(db.collection('tickets').doc(docId), payload);
+    aplicarDeltasEnBatch(batch, t.inventarioDeltas || {}, +1);
+    if(rest) agregarRestitucionSaldoFavorEnBatch(batch, rest, docId, t.folio);
+    return batch.commit().then(function(){
+      actualizarCacheLocalInventario(t.inventarioDeltas || {}, +1);
+      t.status = 'cancelado';
+      if(rest) t.saldoFavorRestituido = rest.monto;
+      // Cancelar la cuenta por cobrar ligada, si quedó saldo pendiente —
+      // mismo criterio que cancelarPedido().
+      return db.collection('cuentas_cobrar').where('pedidoId','==',docId).get().then(function(snap){
+        if(snap.empty) return;
+        var batch2 = db.batch();
+        snap.forEach(function(d){ batch2.update(d.ref, { estado: 'cancelada' }); });
+        return batch2.commit();
+      });
+    }).then(function(){
+      showToast('❌ Ticket cancelado — inventario revertido' + (rest ? ' — ' + fmtMoney(rest.monto) + ' de saldo a favor regresó a ' + rest.cliente : ''));
+      renderListaTickets();
     });
-  }).then(function(){
-    showToast('❌ Ticket cancelado — inventario revertido');
-    renderListaTickets();
   }).catch(function(e){ console.log(e); showToast('⚠️ Error al cancelar'); });
 }
 
@@ -14083,14 +14092,63 @@ function cambiarStatusPedido(docId, status) {
   if(currentUser && currentUser.role === 'Operador') { renderPedidosOperador(); renderPedidosDisponibles(); }
 }
 
+// Si la nota o el ticket cobró con saldo a favor (nota de crédito), al cancelarlo ese saldo REGRESA al cliente
+// para que lo use otra vez. Va en el MISMO lote que la cancelación: o pasan las dos cosas o ninguna.
+// Devuelve null si no hay nada que devolver, {sinCliente:true,...} si no se sabe de quién es el saldo,
+// o {clienteId, cliente, monto}. La fuente es el movimiento 'aplicacion' que se guardó al cobrar.
+function prepararRestitucionSaldoFavor(reg, ventaId) {
+  var monto = redondearCentavos(reg.saldoFavorAplicado || 0);
+  if(!db || !(monto > 0) || reg.saldoFavorRestituido) return Promise.resolve(null);
+  return db.collection('movimientos_saldo_favor').where('ventaId', '==', ventaId).get().then(function(snap){
+    var aplicado = 0, devuelto = 0, clienteId = null, cliente = '';
+    snap.forEach(function(d){
+      var m = d.data();
+      if(m.tipo === 'aplicacion') { aplicado += corteNum(m.monto); clienteId = clienteId || m.clienteId; cliente = cliente || m.cliente || ''; }
+      else if(m.tipo === 'reversa_cancelacion') devuelto += corteNum(m.monto);
+    });
+    if(devuelto > 0.004) return null;   // ya se devolvió
+    if(aplicado > 0.004) monto = redondearCentavos(aplicado);
+    if(clienteId) return { clienteId: clienteId, cliente: cliente || reg.cliente || reg.c || '', monto: monto };
+    return resolverClienteDePedido(reg).then(function(c){
+      if(c && c.id) return { clienteId: c.id, cliente: c.nombre || reg.cliente || reg.c || '', monto: monto };
+      return { sinCliente: true, monto: monto };
+    });
+  });
+}
+
+function agregarRestitucionSaldoFavorEnBatch(batch, rest, ventaId, folio) {
+  batch.set(db.collection('saldos_favor').doc(rest.clienteId), {
+    clienteId: rest.clienteId,
+    cliente: rest.cliente,
+    saldo: firebase.firestore.FieldValue.increment(rest.monto)
+  }, { merge: true });
+  batch.set(db.collection('movimientos_saldo_favor').doc(), {
+    clienteId: rest.clienteId, cliente: rest.cliente, tipo: 'reversa_cancelacion',
+    monto: rest.monto, ventaId: ventaId, folio: folio || '',
+    usuario: currentUser ? currentUser.name : 'Desconocido',
+    fecha: fechaISOLocal(), timestamp: Date.now()
+  });
+}
+
 function cancelarPedido(docId) {
   if(currentUser && currentUser.role === 'Operador') { showToast('No tienes permiso para cancelar'); return; }
-  var motivo = prompt('Motivo de la cancelación:');
-  if(motivo === null) return;
-  if(!confirm('¿Confirmar cancelación de la nota de venta?')) return;
   var idx = pedidosCache.findIndex(function(p){ return p._docId === docId; });
   if(idx < 0) return;
   var pedido = pedidosCache[idx];
+  if(pedido.s === 'cancelado') { showToast('Esa nota ya está cancelada'); return; }
+  var motivo = prompt('Motivo de la cancelación:');
+  if(motivo === null) return;
+  if(!confirm('¿Confirmar cancelación de la nota de venta?' + (corteNum(pedido.saldoFavorAplicado) > 0.004 ? '\n\nEsta nota se pagó con saldo a favor (' + fmtMoney(pedido.saldoFavorAplicado) + '): al cancelarla ese saldo regresa al cliente.' : ''))) return;
+  prepararRestitucionSaldoFavor(pedido, docId).then(function(rest){
+    if(rest && rest.sinCliente && !confirm('Esta nota se pagó con ' + fmtMoney(rest.monto) + ' de saldo a favor, pero no se encontró a qué cliente regresarlo.\nSi la cancelas, el saldo NO se devuelve solo (avísale a José Manuel).\n¿Cancelar de todos modos?')) return;
+    ejecutarCancelacionPedido(docId, pedido, motivo, rest && !rest.sinCliente ? rest : null);
+  }).catch(function(e){
+    console.log('Error revisando saldo a favor antes de cancelar:', e);
+    showToast('⚠️ No se pudo revisar el saldo a favor de esta nota. Revisa tu internet e intenta de nuevo.');
+  });
+}
+
+function ejecutarCancelacionPedido(docId, pedido, motivo, rest) {
   var necesitaRevertir = pedido.inventarioAplicado === true && pedido.inventarioRevertido !== true;
   pedido.s = 'cancelado';
   pedido.motivoCancelacion = motivo;
@@ -14101,14 +14159,17 @@ function cancelarPedido(docId) {
       historial: firebase.firestore.FieldValue.arrayUnion({ status: 'cancelado', user: currentUser ? currentUser.name : '', motivo: motivo, timestamp: Date.now() })
     };
     if(necesitaRevertir) payload.inventarioRevertido = true;
+    if(rest) { payload.saldoFavorRestituido = rest.monto; payload.saldoFavorRestituidoEl = Date.now(); }
     var batch = db.batch();
     batch.update(db.collection('pedidos').doc(docId), payload);
     if(necesitaRevertir) aplicarDeltasEnBatch(batch, pedido.inventarioDeltas || {}, +1);
+    if(rest) agregarRestitucionSaldoFavorEnBatch(batch, rest, docId, pedido.id);
     batch.commit().then(function(){
       if(necesitaRevertir) {
         actualizarCacheLocalInventario(pedido.inventarioDeltas || {}, +1);
         pedido.inventarioRevertido = true;
       }
+      if(rest) pedido.saldoFavorRestituido = rest.monto;
       // Cancelar la cuenta por cobrar ligada, si quedó saldo pendiente —
       // antes se quedaba "pendiente" para siempre, cobrando un saldo
       // fantasma de una venta que ya no existe.
@@ -14120,7 +14181,7 @@ function cancelarPedido(docId) {
       });
     }).catch(function(e){ console.log(e); showToast('⚠️ Error al cancelar / revertir inventario'); });
   }
-  showToast('❌ Nota de venta cancelada' + (necesitaRevertir ? ' — inventario revertido' : ''));
+  showToast('❌ Nota de venta cancelada' + (necesitaRevertir ? ' — inventario revertido' : '') + (rest ? ' — ' + fmtMoney(rest.monto) + ' de saldo a favor regresó a ' + rest.cliente : ''));
   renderActivaPedidos();
 }
 
