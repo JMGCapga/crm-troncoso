@@ -1,71 +1,57 @@
 # Integraciones Shopify + Stripe — Despliegue
 
-Da clic en el ícono **Copiar en Cloud Shell** de cada bloque y luego **Enter** en la terminal.
+En cada paso: clic en el ícono **Copiar en Cloud Shell** y luego **Enter** en la terminal.
 
-## 1. Instalar y probar funciones
+## 1. Probar funciones
 
 ```sh
-cd ~/cloudshell_open/crm-troncoso/functions && npm ci && npm test 2>&1 | grep -E "^# (pass|fail)"
+bash despliegue/paso1-probar-funciones.sh
 ```
 
-## 2. Probar las reglas de seguridad (emulador)
+## 2. Probar reglas de seguridad
 
 ```sh
-cd ~/cloudshell_open/crm-troncoso/seguridad/pruebas && npm install --silent && npm test 2>&1 | tail -15
+bash despliegue/paso2-probar-reglas.sh
 ```
 
-## 3. Verificar acceso a Firebase
+## 3. Acceso a Firebase
 
 ```sh
-cd ~/cloudshell_open/crm-troncoso && firebase projects:list
+bash despliegue/paso3-acceso-firebase.sh
 ```
 
-Si pide iniciar sesión:
+## 4. Llaves temporales
 
 ```sh
-firebase login --no-localhost
+bash despliegue/paso4-llaves-temporales.sh
 ```
 
-## 4. Llaves temporales (se cambian por las reales después)
+## 5. Desplegar
 
 ```sh
-cd ~/cloudshell_open/crm-troncoso && for s in STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET SHOPIFY_WEBHOOK_SECRET; do printf pendiente | firebase functions:secrets:set $s --data-file=- ; done
+bash despliegue/paso5-desplegar.sh
 ```
 
-## 5. Desplegar funciones y reglas
+## 6. Configuración inicial
 
 ```sh
-cd ~/cloudshell_open/crm-troncoso && firebase deploy --only functions,firestore:rules
-```
-
-## 6. Configuración inicial (flete, CP)
-
-```sh
-cd ~/cloudshell_open/crm-troncoso/functions && node scripts/config-inicial.js
+bash despliegue/paso6-config-inicial.sh
 ```
 
 ## 7. Llaves reales (las pega José Manuel)
 
-Stripe (llave restringida `rk_test_…`). Pega la llave cuando la pida:
-
 ```sh
-cd ~/cloudshell_open/crm-troncoso && firebase functions:secrets:set STRIPE_SECRET_KEY
+bash despliegue/llave-stripe.sh
 ```
 
-Firma del webhook de Stripe (`whsec_…`):
-
 ```sh
-cd ~/cloudshell_open/crm-troncoso && firebase functions:secrets:set STRIPE_WEBHOOK_SECRET
+bash despliegue/firma-stripe.sh
 ```
 
-Firma del webhook de Shopify:
-
 ```sh
-cd ~/cloudshell_open/crm-troncoso && firebase functions:secrets:set SHOPIFY_WEBHOOK_SECRET
+bash despliegue/firma-shopify.sh
 ```
 
-Volver a desplegar para que tomen las llaves nuevas:
-
 ```sh
-cd ~/cloudshell_open/crm-troncoso && firebase deploy --only functions
+bash despliegue/redesplegar.sh
 ```
