@@ -6,13 +6,38 @@
 const DEFAULTS = {
   umbralEnvioGratis: 2000,          // MXN: pedidos de materiales >= esto no pagan flete
   tarifaFlete: null,                // MXN: flete local fijo para pedidos menores. null = sin definir → no se generan links con envío
-  // CP de CDMX: 01000–16999
-  cpRangosCDMX: [['01000', '16999']],
-  // CP de la Zona Metropolitana que sí se cubren (Edomex). Rangos [inicio, fin] y/o CP sueltos.
+  // ── ZONA DE ENTREGA (definida por José Manuel, dic 2026) ──
+  // Base: Iztacalco. Límites: SO antes de Periférico · O/NO hasta San Miguel Chapultepec ·
+  // N hasta La Villa · O: parte cercana de Neza, Federal, Pantitlán · SE: Eje 6, Ermita,
+  // Periférico, Iztapalapa, Tláhuac · S: Periférico Sur hasta centro de Xochimilco y centro de Tlalpan.
+  // 🟢 CUBIERTA: se cobra y despacha directo.
+  cpRangosCubiertos: [
+    ['03000', '03999'],   // Benito Juárez
+    ['04000', '04999'],   // Coyoacán
+    ['06000', '06999'],   // Cuauhtémoc
+    ['08000', '08999'],   // Iztacalco
+    ['09000', '09999'],   // Iztapalapa
+    ['13000', '13999'],   // Tláhuac
+    ['15000', '15999'],   // Venustiano Carranza
+    ['11800', '11870']    // Miguel Hidalgo: Escandón, San Miguel Chapultepec, Tacubaya, Observatorio, América, Daniel Garza
+  ],
+  // 🟡 REVISAR: alcaldías que se cubren solo en parte. Deja cobrar pero pide confirmar la dirección.
+  cpRangosRevisar: [
+    ['01000', '01999'],   // Álvaro Obregón (solo antes de Periférico)
+    ['07000', '07999'],   // Gustavo A. Madero (hasta La Villa)
+    ['11000', '11999'],   // Miguel Hidalgo (resto)
+    ['14000', '14999'],   // Tlalpan (hasta el centro)
+    ['16000', '16999'],   // Xochimilco (hasta el centro)
+    ['57000', '57999']    // Nezahualcóyotl (parte cercana)
+  ],
+  // Ajustes finos por CP (ganan sobre los rangos):
+  cpSueltosCubiertos: [],
+  cpSueltosFuera: [],
+  // Compatibilidad: si alguien llenó estos campos antes, cuentan como CUBIERTA
   cpRangosZM: [],
   cpSueltosZM: [],
   direccionSucursal: 'Eje 3 Oriente 943, Iztacalco, CDMX',
-  politicaEntrega: 'Entrega a pie de camión / planta baja. Solo CDMX y Zona Metropolitana.'
+  politicaEntrega: 'Entrega a pie de camión / planta baja.'
 };
 
 // Correos del personal (mismos que firestore.rules → esStaff)
@@ -50,19 +75,26 @@ function enRangos(cp, rangos) {
   });
 }
 
-// → 'CDMX' | 'ZM' | 'FUERA' | 'SIN_CP'
+function enLista(cp, lista) {
+  return (lista || []).map(normCP).indexOf(cp) !== -1;
+}
+
+// → 'CUBIERTA' | 'REVISAR' | 'FUERA' | 'SIN_CP'
 function zonaCP(cpCrudo, cfg) {
   const c = cfg || DEFAULTS;
   const cp = normCP(cpCrudo);
   if (!cp) return 'SIN_CP';
-  if (enRangos(cp, c.cpRangosCDMX)) return 'CDMX';
-  if (enRangos(cp, c.cpRangosZM) || (c.cpSueltosZM || []).map(normCP).indexOf(cp) !== -1) return 'ZM';
+  if (enLista(cp, c.cpSueltosFuera)) return 'FUERA';
+  if (enLista(cp, c.cpSueltosCubiertos) || enLista(cp, c.cpSueltosZM)) return 'CUBIERTA';
+  if (enRangos(cp, c.cpRangosCubiertos) || enRangos(cp, c.cpRangosZM) || enRangos(cp, c.cpRangosCDMX)) return 'CUBIERTA';
+  if (enRangos(cp, c.cpRangosRevisar)) return 'REVISAR';
   return 'FUERA';
 }
 
+// Se puede cobrar con envío (CUBIERTA o REVISAR). REVISAR lleva aviso para confirmar la dirección.
 function cpEntregable(cp, cfg) {
   const z = zonaCP(cp, cfg);
-  return z === 'CDMX' || z === 'ZM';
+  return z === 'CUBIERTA' || z === 'REVISAR';
 }
 
 // Cobro de una cotización: materiales + flete según la regla de $2,000.

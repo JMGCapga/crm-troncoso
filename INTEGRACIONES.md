@@ -41,11 +41,13 @@
    |---|---|---|
    | `umbralEnvioGratis` | number | `2000` |
    | `tarifaFlete` | number | **pendiente de definir** (sin esto, los links con envío de menos de $2,000 se bloquean con aviso) |
-   | `cpRangosZM` | array de arrays | `[["57000","57999"]]` (municipios del Edomex que sí se cubren) |
-   | `cpSueltosZM` | array | `["54050"]` |
+   | `cpRangosCubiertos` | array de arrays | 🟢 se cobra y despacha directo. Si no existe en Firestore se usa el de `functions/lib/reglas.js` |
+   | `cpRangosRevisar` | array de arrays | 🟡 alcaldías parciales: deja cobrar pero avisa "confirma la dirección" |
+   | `cpSueltosCubiertos` | array | CP sueltos que SÍ entran aunque estén en 🟡 o 🔴, p. ej. `["57100"]` |
+   | `cpSueltosFuera` | array | CP sueltos que NO entran aunque su rango esté en 🟢/🟡 |
    | `rsVentasEnLinea` | string | `"JMG"` (razón social de las NV que vienen de Shopify) |
 
-   CDMX (01000–16999) ya viene incluida.
+   Zona base (dic 2026): 🟢 Benito Juárez, Coyoacán, Cuauhtémoc, Iztacalco, Iztapalapa, Tláhuac, V. Carranza y 11800–11870 (Escandón/San Miguel Chapultepec/Tacubaya). 🟡 Álvaro Obregón, GAM, resto de Miguel Hidalgo, Tlalpan, Xochimilco y Neza. 🔴 Azcapotzalco, Cuajimalpa, Magdalena Contreras, Milpa Alta y el resto del Edomex.
 8. **Subir `index.html`** a GitHub Pages como siempre.
 
 ## Probar (modo prueba)

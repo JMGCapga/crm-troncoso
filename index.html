@@ -15778,7 +15778,8 @@ function poRenderModal() {
       (p.modoEntrega === 'recoge'
         ? '<div style="font-size:12px;margin-top:4px;">🏪 <b>Recoge en sucursal</b></div>'
         : '<div style="font-size:12px;margin-top:4px;">📍 ' + htmlSeguro([d.calle, d.colonia, d.alcaldiaMunicipio].filter(Boolean).join(', ')) + ' · CP ' + htmlSeguro(d.cp || '—') +
-          (p.cpValido ? '' : ' <span style="background:#FEE2E2;color:#DC2626;border-radius:10px;padding:1px 8px;font-size:10px;font-weight:700;">⚠️ CP FUERA DE ZONA — llama al cliente antes de despachar</span>') + '</div>') +
+          (p.cpValido ? '' : ' <span style="background:#FEE2E2;color:#DC2626;border-radius:10px;padding:1px 8px;font-size:10px;font-weight:700;">⚠️ CP FUERA DE ZONA — llama al cliente antes de despachar</span>') +
+          (p.zona === 'REVISAR' ? ' <span style="background:#FEF3C7;color:#B45309;border-radius:10px;padding:1px 8px;font-size:10px;font-weight:700;">🟡 ZONA PARCIAL — confirma que la dirección esté dentro de ruta</span>' : '') + '</div>') +
       (p.notaCliente ? '<div style="font-size:11px;margin-top:4px;color:#6B6560;">📝 ' + htmlSeguro(p.notaCliente) + '</div>' : '') +
       '<div style="font-size:12px;margin-top:6px;background:#F5F2EE;border-radius:8px;padding:8px;">' +
         (p.productos || []).map(function(x){ return htmlSeguro(x.cant + ' × ' + x.desc) + (x.clave ? ' <span style="color:#6B6560;">(' + htmlSeguro(x.clave) + ')</span>' : ' <span style="color:#DC2626;">(sin clave)</span>'); }).join('<br>') +
@@ -15942,7 +15943,7 @@ function abrirLinkPagoStripe(docId) {
     '</div></div>';
   document.body.appendChild(m);
   (poConfig ? Promise.resolve(poConfig) : poCargarConfig()).then(function(){ poPreviewLink(docId); });
-  if(cot.pagoOnline && cot.pagoOnline.url && cot.pagoOnline.estado === 'LINK_ENVIADO') poMostrarResultadoLink(cot, { url: cot.pagoOnline.url, monto: cot.pagoOnline.monto, flete: cot.pagoOnline.flete, materiales: cot.pagoOnline.materiales, reutilizado: true });
+  if(cot.pagoOnline && cot.pagoOnline.url && cot.pagoOnline.estado === 'LINK_ENVIADO') poMostrarResultadoLink(cot, { url: cot.pagoOnline.url, monto: cot.pagoOnline.monto, flete: cot.pagoOnline.flete, materiales: cot.pagoOnline.materiales, zona: cot.pagoOnline.zona, reutilizado: true });
 }
 
 // Vista previa (solo informativa: el monto real lo calcula el servidor)
@@ -15969,7 +15970,7 @@ function poGenerarLink(docId) {
   firebase.functions().httpsCallable('crearLinkPagoStripe')({ cotizacionId: docId, modoEntrega: modo, cp: cp }).then(function(r){
     var d = r.data;
     cot.modoEntrega = modo; cot.cpEntrega = cp || null;
-    cot.pagoOnline = Object.assign({}, cot.pagoOnline || {}, { estado: 'LINK_ENVIADO', url: d.url, monto: d.monto, flete: d.flete, materiales: d.materiales, modoEntrega: modo });
+    cot.pagoOnline = Object.assign({}, cot.pagoOnline || {}, { estado: 'LINK_ENVIADO', url: d.url, monto: d.monto, flete: d.flete, materiales: d.materiales, modoEntrega: modo, zona: d.zona });
     poMostrarResultadoLink(cot, d);
     btn.textContent = 'Generar de nuevo'; btn.disabled = false;
     if(document.getElementById('seg-list')) renderSeguimiento();
@@ -15988,7 +15989,7 @@ function poMensajeLinkWA(cot, d) {
     '👉 ' + d.url + '\n\n' +
     (cot.modoEntrega === 'recoge'
       ? 'Al pagar, su material queda listo para recoger en Eje 3 Oriente 943, Iztacalco.'
-      : 'Al pagar, su pedido entra a ruta y le llamamos antes de salir. Entrega a pie de camión / planta baja (CDMX y Zona Metropolitana).');
+      : 'Al pagar, su pedido entra a ruta y le llamamos antes de salir. Entrega a pie de camión / planta baja.');
   var cfg = poConfig || { umbralEnvioGratis: 2000 };
   if(cot.modoEntrega === 'envio' && d.flete > 0) msg += '\n\n💡 Si su pedido llega a ' + poFmt(cfg.umbralEnvioGratis) + ', el envío es GRATIS.';
   return msg;
@@ -16003,6 +16004,7 @@ function poMostrarResultadoLink(cot, d) {
       '<button class="btn btn-gris" onclick="poCopiarLink()" style="flex:1;font-size:12px;padding:8px;">📋 Copiar mensaje</button>' +
       (cot.clienteTel ? '<button class="btn btn-verde" onclick="poEnviarLinkWA()" style="flex:1;font-size:12px;padding:8px;">📱 Enviar por WhatsApp</button>' : '') +
     '</div>' +
+    (d.zona === 'REVISAR' ? '<div style="background:#FEF3C7;color:#B45309;border-radius:6px;padding:6px 8px;font-size:11px;font-weight:700;margin-top:8px;">🟡 Ese CP está en una alcaldía que cubrimos solo en parte. Confirma con el cliente que la dirección quede dentro de ruta antes de mandarle el link.</div>' : '') +
     '<div style="font-size:10px;color:#6B6560;margin-top:6px;">Es de un solo uso. Cuando el cliente pague, la cotización se marca PAGADA sola y te avisa la bandeja 🌐.</div>' +
   '</div>';
 }

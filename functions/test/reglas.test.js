@@ -4,19 +4,28 @@ const crypto = require('crypto');
 const R = require('../lib/reglas');
 const { firmaShopifyValida } = require('../lib/firmas');
 
-const cfg = R.mezclarConfig({ tarifaFlete: 250, cpRangosZM: [['57000', '57999']], cpSueltosZM: ['54050'] });
+const cfg = R.mezclarConfig({ tarifaFlete: 250, cpSueltosCubiertos: ['57100'], cpSueltosFuera: ['09700'] });
 
-test('CP: normaliza y clasifica zona', () => {
+test('CP: normaliza y clasifica zona de entrega', () => {
+  const base = R.mezclarConfig({});
   assert.strictEqual(R.normCP('8000'), '08000');
   assert.strictEqual(R.normCP(' 08400 '), '08400');
   assert.strictEqual(R.normCP('abc'), '');
-  assert.strictEqual(R.zonaCP('08400', cfg), 'CDMX');      // Iztacalco
-  assert.strictEqual(R.zonaCP('16999', cfg), 'CDMX');
-  assert.strictEqual(R.zonaCP('57100', cfg), 'ZM');        // Neza (configurado)
-  assert.strictEqual(R.zonaCP('54050', cfg), 'ZM');        // CP suelto
-  assert.strictEqual(R.zonaCP('44100', cfg), 'FUERA');     // Guadalajara
-  assert.strictEqual(R.zonaCP('', cfg), 'SIN_CP');
-  assert.strictEqual(R.cpEntregable('57100', R.mezclarConfig({})), false, 'sin ZM configurada, Neza no entra');
+  // 🟢 cubiertas
+  for (const cp of ['08400', '03100', '04000', '06700', '09000', '13000', '15900', '11850', '11800']) assert.strictEqual(R.zonaCP(cp, base), 'CUBIERTA', cp);
+  // 🟡 revisar (alcaldías parciales)
+  for (const cp of ['01000', '07050', '11560', '14000', '16000', '57500']) assert.strictEqual(R.zonaCP(cp, base), 'REVISAR', cp);
+  // 🔴 fuera
+  for (const cp of ['02000', '05000', '10200', '12000', '44100', '54050', '16999x']) assert.notStrictEqual(R.zonaCP(cp, base), 'CUBIERTA', cp);
+  assert.strictEqual(R.zonaCP('02000', base), 'FUERA');
+  assert.strictEqual(R.zonaCP('', base), 'SIN_CP');
+  // ajustes finos ganan sobre rangos
+  assert.strictEqual(R.zonaCP('57100', cfg), 'CUBIERTA');
+  assert.strictEqual(R.zonaCP('09700', cfg), 'FUERA');
+  // compatibilidad con campos viejos
+  assert.strictEqual(R.zonaCP('54050', R.mezclarConfig({ cpSueltosZM: ['54050'] })), 'CUBIERTA');
+  assert.strictEqual(R.cpEntregable('57500', base), true);
+  assert.strictEqual(R.cpEntregable('02000', base), false);
 });
 
 test('Flete: gratis desde $2,000, tarifa fija abajo, recoge sin flete', () => {
@@ -56,7 +65,7 @@ test('Shopify orders/paid → pedido online', () => {
   assert.strictEqual(p.cliente.telefono, '5511112222');
   assert.strictEqual(p.direccion.cp, '08400');
   assert.strictEqual(p.cpValido, true);
-  assert.strictEqual(p.zona, 'CDMX');
+  assert.strictEqual(p.zona, 'CUBIERTA');
   assert.strictEqual(p.modoEntrega, 'envio');
   assert.strictEqual(p.productos[0].clave, '100113');
   assert.strictEqual(p.productos[0].desc, 'Cemento Procomisa');

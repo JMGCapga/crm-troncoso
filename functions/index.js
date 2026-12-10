@@ -190,9 +190,10 @@ exports.crearLinkPagoStripe = onCall({ secrets: [STRIPE_SECRET_KEY] }, async (re
 
   const cfg = await leerConfig();
   const cp = R.normCP(data.cp || cot.cpEntrega || '');
+  const zona = modo === 'envio' ? R.zonaCP(cp, cfg) : 'RECOGE';
   if (modo === 'envio') {
     if (!cp) throw new HttpsError('invalid-argument', 'Captura el código postal de entrega');
-    if (!R.cpEntregable(cp, cfg)) throw new HttpsError('failed-precondition', 'El CP ' + cp + ' está fuera de zona de entrega (solo CDMX y Zona Metropolitana). Ofrécele recoger en sucursal.');
+    if (!R.cpEntregable(cp, cfg)) throw new HttpsError('failed-precondition', 'El CP ' + cp + ' está fuera de nuestra zona de entrega. Ofrécele recoger en sucursal.');
   }
 
   let cobro;
@@ -206,7 +207,7 @@ exports.crearLinkPagoStripe = onCall({ secrets: [STRIPE_SECRET_KEY] }, async (re
 
   // Si ya hay un link activo con el mismo monto y modo, se reutiliza
   if (prev.estado === 'LINK_ENVIADO' && prev.paymentLinkId && prev.monto === cobro.total && prev.modoEntrega === modo) {
-    return { url: prev.url, monto: prev.monto, flete: prev.flete, materiales: prev.materiales, reutilizado: true };
+    return { url: prev.url, monto: prev.monto, flete: prev.flete, materiales: prev.materiales, zona: zona, reutilizado: true };
   }
   if (prev.paymentLinkId && prev.estado === 'LINK_ENVIADO') {
     try { await stripe.paymentLinks.update(prev.paymentLinkId, { active: false }); }
@@ -257,10 +258,11 @@ exports.crearLinkPagoStripe = onCall({ secrets: [STRIPE_SECRET_KEY] }, async (re
       flete: cobro.flete,
       monto: cobro.total,
       modoEntrega: modo,
+      zona: zona,
       creadoPor: tok.email,
       creadoEn: Date.now()
     }
   });
 
-  return { url: link.url, monto: cobro.total, flete: cobro.flete, materiales: cobro.materiales, envioGratis: cobro.envioGratis, faltaParaEnvioGratis: cobro.faltaParaEnvioGratis, reutilizado: false };
+  return { url: link.url, monto: cobro.total, flete: cobro.flete, materiales: cobro.materiales, envioGratis: cobro.envioGratis, faltaParaEnvioGratis: cobro.faltaParaEnvioGratis, zona: zona, reutilizado: false };
 });

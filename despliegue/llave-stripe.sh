@@ -1,5 +1,2 @@
 #!/usr/bin/env bash
-set -euo pipefail
-cd "$(dirname "$0")/.."
-echo "Pega la llave restringida de Stripe (rk_test_...) y Enter:"
-firebase functions:secrets:set STRIPE_SECRET_KEY
+exec bash "$(dirname "$0")/_guardar-secreto.sh" STRIPE_SECRET_KEY '^(rk|sk)_(test|live)_[A-Za-z0-9]{20,}$' "la llave restringida de Stripe (rk_test_... o rk_live_...)"
