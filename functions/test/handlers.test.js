@@ -106,7 +106,7 @@ const staff = { auth: { token: { email: 'ivette@troncoso-crm.com', firebase: { s
 
 test.beforeEach(() => {
   datos.clear(); llamadas.create.length = 0; llamadas.update.length = 0;
-  datos.set('config_integraciones/general', { tarifaFlete: 250, cpRangosZM: [['57000', '57999']] });
+  datos.set('config_integraciones/general', { tarifaFlete: 250 });
 });
 
 // ════ Shopify ════
@@ -182,7 +182,7 @@ test('Link: cotización < $2,000 con envío suma flete y queda LINK_ENVIADO', as
 
 test('Link: CP fuera de zona, sin sesión y cotización inexistente se rechazan', async () => {
   sembrarCot();
-  await assert.rejects(fns.crearLinkPagoStripe.run(Object.assign({ data: { cotizacionId: 'cotA', modoEntrega: 'envio', cp: '44100' } }, staff)), /fuera de zona/);
+  await assert.rejects(fns.crearLinkPagoStripe.run(Object.assign({ data: { cotizacionId: 'cotA', modoEntrega: 'envio', cp: '44100' } }, staff)), /fuera de nuestra zona/);
   await assert.rejects(fns.crearLinkPagoStripe.run(Object.assign({ data: { cotizacionId: 'cotA', modoEntrega: 'envio' } }, staff)), /código postal/);
   await assert.rejects(fns.crearLinkPagoStripe.run({ data: { cotizacionId: 'cotA' }, auth: { token: { email: 'hacker@gmail.com', firebase: { sign_in_provider: 'password' } } } }), /Solo el personal/);
   await assert.rejects(fns.crearLinkPagoStripe.run({ data: { cotizacionId: 'cotA' }, auth: { token: { email: 'ivette@troncoso-crm.com', firebase: { sign_in_provider: 'anonymous' } } } }), /Solo el personal/);
