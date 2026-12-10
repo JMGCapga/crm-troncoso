@@ -4117,9 +4117,88 @@ function mostrarSaldoFavorCliente(clienteId) {
     if(clienteSeleccionado?.id !== clienteId) return; // el usuario ya cambió de cliente
     var saldo = doc.exists ? (doc.data().saldo || 0) : 0;
     if(saldo > 0) {
-      el.innerHTML = '<div style="background:#FFF6E5;border:1.5px solid #FF9800;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px;font-weight:700;color:#92400E;">💰 Saldo a favor: ' + fmtMoney(saldo) + '</div>';
+      el.innerHTML = '<div style="background:#FFF6E5;border:1.5px solid #FF9800;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px;font-weight:700;color:#92400E;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+        '<span>💰 Saldo a favor: ' + fmtMoney(saldo) + '</span>' +
+        (puedeDevolverSaldoFavor() ? '<button type="button" class="btn btn-gris" style="font-size:11px;padding:5px 10px;" onclick="abrirDevolverSaldoFavor(\'' + clienteId + '\',' + redondearCentavos(saldo) + ')">💵 Devolver en efectivo</button>' : '') +
+        '</div>';
     }
   }).catch(function(e){ console.log('Error cargando saldo a favor:', e); });
+}
+
+// ════ Devolver EN EFECTIVO un saldo a favor que ya estaba guardado (solo Gerencia / Director) ════
+// Descuenta el saldo del cliente y registra la salida de caja del día, todo en una sola transacción:
+// o pasan las tres cosas (saldo, movimiento y salida) o ninguna, y el saldo nunca queda negativo.
+function puedeDevolverSaldoFavor() {
+  return !!(currentUser && (currentUser.role === 'Gerencia' || currentUser.role === 'Director'));
+}
+function abrirDevolverSaldoFavor(clienteId, saldo) {
+  if(!puedeDevolverSaldoFavor()) { showToast('Solo Gerencia o Director pueden devolver saldo a favor'); return; }
+  var cliente = clientesCache.find(function(c){ return c.id === clienteId; });
+  var nombre = cliente ? cliente.nombre : '';
+  var existente = document.getElementById('modal-devolver-saldo');
+  if(existente) existente.remove();
+  var modal = document.createElement('div');
+  modal.id = 'modal-devolver-saldo';
+  modal.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.75);display:flex;align-items:center;justify-content:center;padding:16px;';
+  modal.innerHTML =
+    '<div style="background:#fff;border-radius:14px;padding:22px;max-width:420px;width:100%;max-height:92vh;overflow-y:auto;" onclick="event.stopPropagation();">' +
+      '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:22px;letter-spacing:1px;">💵 DEVOLVER SALDO EN EFECTIVO</div>' +
+      '<div style="font-size:12px;color:#6B6560;margin-bottom:12px;">' + escHtmlCot(nombre) + ' · saldo a favor ' + fmtMoney(saldo) + '</div>' +
+      '<div style="background:#FEF3C7;border-radius:8px;padding:9px 11px;font-size:12px;color:#92400E;margin-bottom:12px;">Se descuenta del saldo del cliente y <b>sale de la caja HOY</b> (aparece en Salidas del corte). Entrégale el efectivo al cliente.</div>' +
+      '<label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:#6B6560;margin-bottom:4px;">¿Cuánto se le devuelve? (máximo ' + fmtMoney(saldo) + ')</label>' +
+      '<input type="number" id="ds-monto" value="' + saldo + '" min="0" max="' + saldo + '" step="0.01" style="width:100%;border:1.5px solid #D8D0C8;border-radius:8px;padding:9px 11px;font-size:16px;font-weight:700;margin-bottom:10px;">' +
+      '<label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:#6B6560;margin-bottom:4px;">Motivo <span style="color:#DC2626;">*</span></label>' +
+      '<textarea id="ds-motivo" rows="2" placeholder="Ej.: ya no va a volver a comprar, lo pidió en efectivo…" style="width:100%;border:1.5px solid #D8D0C8;border-radius:8px;padding:9px 11px;font-family:\'Barlow\',sans-serif;font-size:13px;resize:vertical;margin-bottom:12px;"></textarea>' +
+      '<div style="display:flex;gap:8px;">' +
+        '<button type="button" class="btn btn-gris" style="flex:1;" onclick="document.getElementById(\'modal-devolver-saldo\').remove()">Cancelar</button>' +
+        '<button type="button" class="btn btn-naranja" style="flex:1;" onclick="confirmarDevolverSaldoFavor(\'' + clienteId + '\')">💵 Devolver</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(modal);
+}
+function confirmarDevolverSaldoFavor(clienteId) {
+  if(!puedeDevolverSaldoFavor()) { showToast('Solo Gerencia o Director pueden devolver saldo a favor'); return; }
+  if(!db) { showToast('⚠️ Sin conexión: no se puede devolver saldo'); return; }
+  var monto = redondearCentavos(parseFloat(document.getElementById('ds-monto').value) || 0);
+  var motivo = (document.getElementById('ds-motivo').value || '').trim();
+  if(!(monto > 0)) { showToast('⚠️ Escribe cuánto se devuelve'); return; }
+  if(motivo.length < 5) { showToast('⚠️ Escribe el motivo de la devolución'); return; }
+  var cliente = clientesCache.find(function(c){ return c.id === clienteId; });
+  var nombre = cliente ? cliente.nombre : '';
+  var saldoRef = db.collection('saldos_favor').doc(clienteId);
+  var movRef = db.collection('movimientos_saldo_favor').doc();
+  var salidaRef = db.collection('salidas').doc();
+  var usuario = currentUser ? currentUser.name : 'Desconocido';
+  var hoy = fechaISOLocal();
+  var botones = document.querySelectorAll('#modal-devolver-saldo button');
+  botones.forEach(function(b){ b.disabled = true; });
+  db.runTransaction(function(tx){
+    return tx.get(saldoRef).then(function(doc){
+      var actual = doc.exists ? redondearCentavos(doc.data().saldo || 0) : 0;
+      if(monto > actual + 0.004) { var err = new Error('SALDO_INSUFICIENTE'); err.saldoActual = actual; throw err; }
+      tx.update(saldoRef, { saldo: redondearCentavos(actual - monto) });
+      tx.set(movRef, {
+        clienteId: clienteId, cliente: nombre, tipo: 'devolucion_efectivo', monto: monto, motivo: motivo,
+        usuario: usuario, fecha: hoy, timestamp: Date.now()
+      });
+      tx.set(salidaRef, {
+        fecha: hoy, timestamp: Date.now(), tipo: 'devolucion', tipoLabel: '↩️ Devolución a cliente',
+        monto: monto, concepto: 'Saldo a favor devuelto en efectivo — ' + nombre + ' — ' + motivo,
+        rs: '', rsNombre: '', factura: 'no', registradoPor: usuario, status: 'aprobado',
+        clienteId: clienteId, movimientoSaldoId: movRef.id
+      });
+    });
+  }).then(function(){
+    var m = document.getElementById('modal-devolver-saldo');
+    if(m) m.remove();
+    showToast('💵 ' + fmtMoney(monto) + ' devueltos en efectivo a ' + (nombre || 'el cliente') + ' — salió de la caja');
+    mostrarSaldoFavorCliente(clienteId);
+  }).catch(function(e){
+    botones.forEach(function(b){ b.disabled = false; });
+    if(e && e.message === 'SALDO_INSUFICIENTE') { showToast('⚠️ El saldo del cliente es ' + fmtMoney(e.saldoActual) + ': ya no alcanza para devolver ' + fmtMoney(monto)); mostrarSaldoFavorCliente(clienteId); return; }
+    console.log('Error devolviendo saldo a favor:', e);
+    showToast('⚠️ No se pudo devolver el saldo. Revisa tu internet e intenta de nuevo.');
+  });
 }
 
 // ════ BITÁCORA DE BORRADOS ════
