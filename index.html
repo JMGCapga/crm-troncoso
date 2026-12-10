@@ -9,6 +9,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-functions-compat.js"></script>
 <style>
 :root{--naranja:#E8500A;--gris-oscuro:#1A1A1A;--gris-claro:#F5F2EE;--blanco:#fff;--borde:#D8D0C8;--texto:#1A1A1A;--suave:#6B6560;}
 *{box-sizing:border-box;margin:0;padding:0;}
@@ -2681,6 +2682,7 @@ function entrarComo(id){
     }
     initApp();
     if(role === 'Operador') iniciarAvisoPedidosNuevos();   // aviso de pedidos nuevos para los choferes
+    iniciarPedidosOnline();   // pedidos pagados en Shopify/Stripe: aviso en tiempo real (Ventas, Compras, Gerencia, Director)
     // Si es Compras, revisar cuentas por pagar próximas a vencer y alertar por WhatsApp
     if(role === 'Compras') {
       verificarAlertasCuentasPorPagar();
@@ -2702,6 +2704,7 @@ function entrarComo(id){
 function logout(){
   if(alertasEntregaTimer) { clearInterval(alertasEntregaTimer); alertasEntregaTimer = null; }
   detenerAvisoPedidosNuevos();
+  detenerPedidosOnline();
   alertasEntregaConteo = null;
   quitarBadgeAlertasPedidos();   // el ! de la sesión anterior no debe quedarse para el siguiente usuario
   pinBuf=''; currentUser=null; currentPin=null;
@@ -4985,6 +4988,7 @@ function renderSeguimiento() {
           <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;">
             <span style="background:${colores[c.prob]}20;color:${colores[c.prob]};border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">${c.prob.toUpperCase()}</span>
             <span style="background:#F0EDE8;border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">${statusLabel[c.status] || c.status}</span>
+            ${poBadgePagoOnline(c)}
           </div>
         </div>
         <div class="cot-total">${fmtMoney(c.total)}</div>
@@ -4992,6 +4996,7 @@ function renderSeguimiento() {
       <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">
         ${c.clienteTel ? `<button class="btn btn-verde" onclick="waFollow('${c.clienteTel}','${c.cliente}','${c.folio}')" style="font-size:10px;padding:5px 10px;">📱 WhatsApp</button>` : ''}
         ${botonCotizacionCompletaWA(c)}
+        ${poBotonLinkPago(c)}
         <button class="btn btn-gris" onclick="cambiarStatus('${c._docId||c.folio}','contactado')" style="font-size:10px;padding:5px 10px;">✅ Contactado</button>
         <button class="btn btn-naranja" onclick="cambiarStatus('${c._docId||c.folio}','cerrado')" style="font-size:10px;padding:5px 10px;">🎯 Cerrado</button>
         <button class="btn btn-gris" onclick="cambiarStatus('${c._docId||c.folio}','perdido')" style="font-size:10px;padding:5px 10px;background:#FEE2E2;color:#DC2626;">❌ Perdido</button>
@@ -5086,6 +5091,8 @@ function mostrarModalPedido(cot, docId) {
             <option value="tpv">TPV / Tarjeta</option>
             ${cot.pago !== 'credito' ? '<option value="credito">Crédito</option>' : ''}
             <option value="mixto">🔀 Pago mixto (2 métodos)</option>
+            <option value="stripe">💳 Stripe (pagado en línea)</option>
+            <option value="shopify">🛒 Shopify (pagado en línea)</option>
           </select>
         </div>
         <div style="grid-column:1/-1;" id="mp-anticipo-wrap">
@@ -5544,6 +5551,7 @@ function confirmarCierrePedido(docId) {
         batch.commit().then(function(){
           actualizarCacheLocalInventario(inventarioDeltas, -1);
           showToast('🎯 Nota de venta '+folioBase+' creada en Sistema Operativo');
+          poMarcarConvertido(cot, pedidoRef.id);
           if(operador !== 'Sin asignar') notificarOperadorPedido(pedido, operador);
           else ofrecerAvisoChoferes(pedido);
           if(saldoFavorMontoAplicado > 0 && cot.clienteId) {
@@ -5716,7 +5724,7 @@ function cortesDocs(snap) {
 // Una NV cobra "total − saldo a crédito − saldo a favor aplicado": una venta
 // híbrida (parte hoy, resto a crédito) no mete a la caja el total completo.
 function sumarCobrosPorMetodo(pedidos, tickets, abonos) {
-  var r = { efectivo:0, tarjeta:0, tarjetaOps:0, transferencia:0, transferenciaOps:0, comision:0, terminales:{} };
+  var r = { efectivo:0, tarjeta:0, tarjetaOps:0, transferencia:0, transferenciaOps:0, enLinea:0, enLineaOps:0, comision:0, terminales:{} };
   TERMINALES_CORTE.forEach(function(t){ r.terminales[t.key] = { monto:0, comision:0 }; });
 
   function registrarCobro(metodo, monto, terminal, tipoTarjeta) {
@@ -5734,6 +5742,9 @@ function sumarCobrosPorMetodo(pedidos, tickets, abonos) {
         com = n.comision + n.ivaCom;
       }
       registrarTarjeta(terminal, monto, com);
+    } else if(metodo === 'stripe' || metodo === 'shopify') {
+      r.enLinea += monto;   // cobrado en línea: no entra al cajón
+      r.enLineaOps++;
     }
     // metodo 'credito' = cuenta por cobrar: no es dinero cobrado hoy
   }
@@ -5767,7 +5778,7 @@ function sumarCobrosPorMetodo(pedidos, tickets, abonos) {
   // Abonos a Cuentas por Cobrar: no tienen terminal, solo suman al método.
   (abonos || []).forEach(function(c){ registrarCobro(c.metodoPago, corteNum(c.monto), null, 'debito'); });
 
-  r.totalVentas = r.efectivo + r.tarjeta + r.transferencia;
+  r.totalVentas = r.efectivo + r.tarjeta + r.transferencia + r.enLinea;
   r.neto = r.totalVentas - r.comision;
   var enTerminales = 0;
   TERMINALES_CORTE.forEach(function(t){ enTerminales += r.terminales[t.key].monto; });
@@ -5868,6 +5879,7 @@ function renderCorteAuto(d, opts) {
   if(d.tarjetaSinTerminal > 0.005) html += filaCorte('💳 Tarjeta (abonos, sin terminal)', fmtMoney(d.tarjetaSinTerminal));
   html += filaCorte('🏦 Transferencias <span style="font-size:10px;color:var(--suave);">(' + d.transferenciaOps + ' op.)</span>', fmtMoney(d.transferencia));
   html += '<div style="font-size:10px;color:var(--suave);padding:0 0 2px 20px;">Confirmadas: ' + fmtMoney(d.transferConfirmadas) + ' (' + d.transferConfirmadasOps + ')</div>';
+  if(d.enLinea > 0.004) html += filaCorte('🌐 Pagado en línea (Stripe/Shopify) <span style="font-size:10px;color:var(--suave);">(' + d.enLineaOps + ' op.)</span>', fmtMoney(d.enLinea));
   html += filaCorte('📊 TOTAL VENTAS', fmtMoney(d.totalVentas), { bold:true, borde:true, size:13 }) +
     filaCorte('💸 Comisiones terminal', fmtResta(d.comision), { color:'#DC2626' }) +
     filaCorte('📊 NETO', fmtMoney(d.neto), { bold:true, color:'var(--naranja)', size:13 }) +
@@ -15629,6 +15641,383 @@ function guardarNuevaUnidadFlota(){
 }
 
 // Inicialización completada
+</script>
+<script>
+// ════════════════════════════════════════════════════════════════════
+// PEDIDOS EN LÍNEA (Shopify / Stripe) + LINK DE PAGO STRIPE — Fases 1 y 2
+// Los pedidos pagados los escriben las Cloud Functions en 'pedidos_online'.
+// Aquí: escucha en tiempo real, aviso con sonido, bandeja, convertir a Nota de Venta,
+// y el botón "💳 Link de pago" de Seguimiento (llama a la función crearLinkPagoStripe).
+// ════════════════════════════════════════════════════════════════════
+var poUnsub = null;              // listener de Firestore
+var poLista = [];                // pedidos PAGADO_POR_ENVIAR
+var poPrimeraCarga = true;
+var poTimerSonido = null;
+var poTituloBase = null;
+var poConfig = null;             // config_integraciones/general
+var PO_ROLES = ['Ventas', 'Compras', 'Gerencia', 'Director'];
+var PO_REPETIR_SONIDO_MIN = 3;   // mientras haya pedidos sin ver, vuelve a sonar cada 3 min
+
+function poFmt(n) { return fmtMoney(Number(n) || 0); }
+function poCanalLabel(p) { return p.canal === 'shopify' ? '🛒 Shopify ' + (p.folioExterno || '') : '💳 Stripe ' + (p.folioExterno || ''); }
+function poSinVer() { return poLista.filter(function(p){ return !p.vistoPor; }); }
+
+function poCargarConfig() {
+  if(!db) return Promise.resolve(null);
+  return db.collection('config_integraciones').doc('general').get().then(function(d){
+    poConfig = Object.assign({ umbralEnvioGratis: 2000, tarifaFlete: null, rsVentasEnLinea: 'JMG' }, d.exists ? d.data() : {});
+    return poConfig;
+  }).catch(function(e){ console.log('Error leyendo config_integraciones:', e); poConfig = { umbralEnvioGratis: 2000, tarifaFlete: null, rsVentasEnLinea: 'JMG' }; return poConfig; });
+}
+
+// ── Arranque / paro (login / logout) ──
+function iniciarPedidosOnline() {
+  detenerPedidosOnline();
+  if(!db || !currentUser || PO_ROLES.indexOf(currentUser.role) === -1) return;
+  document.addEventListener('pointerdown', armarAudioAviso, { once: true });   // el navegador solo deja sonar tras un toque
+  poPrimeraCarga = true;
+  poCargarConfig();
+  poUnsub = db.collection('pedidos_online').where('status', '==', 'PAGADO_POR_ENVIAR').onSnapshot(function(snap){
+    var nuevos = [];
+    if(!poPrimeraCarga) snap.docChanges().forEach(function(ch){ if(ch.type === 'added') nuevos.push(Object.assign({ _id: ch.doc.id }, ch.doc.data())); });
+    poLista = [];
+    snap.forEach(function(doc){ poLista.push(Object.assign({ _id: doc.id }, doc.data())); });
+    poLista.sort(function(a, b){ return (a.timestamp || 0) - (b.timestamp || 0); });   // el más antiguo primero: así se despacha
+    poRenderBoton();
+    poSincronizarCotizacionesPagadas();
+    if(poPrimeraCarga) {
+      if(poSinVer().length) { showToast('🌐 Hay ' + poSinVer().length + ' pedido(s) pagado(s) en línea por despachar'); }
+    } else if(nuevos.length) {
+      var n = nuevos[0];
+      showToast('🌐 ¡Pedido PAGADO! ' + poCanalLabel(n) + ' · ' + (n.cliente && n.cliente.nombre || '') + ' · ' + poFmt(n.total));
+      reproducirAvisoPedido();
+    }
+    poPrimeraCarga = false;
+    if(document.getElementById('po-modal')) poRenderModal();
+  }, function(e){ console.log('Error escuchando pedidos en línea:', e); });
+  poTimerSonido = setInterval(function(){ if(poSinVer().length) reproducirAvisoPedido(); }, PO_REPETIR_SONIDO_MIN * 60000);
+}
+function detenerPedidosOnline() {
+  if(poUnsub) { try { poUnsub(); } catch(e) {} poUnsub = null; }
+  if(poTimerSonido) { clearInterval(poTimerSonido); poTimerSonido = null; }
+  poLista = [];
+  var b = document.getElementById('po-boton'); if(b) b.remove();
+  var m = document.getElementById('po-modal'); if(m) m.remove();
+  if(poTituloBase) { document.title = poTituloBase; poTituloBase = null; }
+}
+
+// Si llega el pago de una cotización que tengo en memoria, la marco PAGADA en Seguimiento
+function poSincronizarCotizacionesPagadas() {
+  var cambio = false;
+  poLista.forEach(function(p){
+    if(!p.cotizacionId) return;
+    var c = cotizaciones.find(function(x){ return x._docId === p.cotizacionId; });
+    if(c && (!c.pagoOnline || c.pagoOnline.estado !== 'PAGADA')) {
+      c.pagoOnline = Object.assign({}, c.pagoOnline || {}, { estado: 'PAGADA', pedidoOnlineId: p._id, montoCobrado: p.total });
+      cambio = true;
+    }
+  });
+  if(cambio && document.getElementById('seg-list')) renderSeguimiento();
+}
+
+// ── Botón flotante ──
+function poRenderBoton() {
+  var b = document.getElementById('po-boton');
+  var sinVer = poSinVer().length, total = poLista.length;
+  if(!poTituloBase) poTituloBase = document.title.replace(/^\(\d+\) 🌐 /, '');
+  document.title = sinVer ? '(' + sinVer + ') 🌐 ' + poTituloBase : poTituloBase;
+  if(!total) { if(b) b.remove(); return; }
+  if(!b) {
+    b = document.createElement('button');
+    b.id = 'po-boton';
+    b.onclick = abrirPedidosOnline;
+    document.body.appendChild(b);
+  }
+  b.style.cssText = 'position:fixed;left:14px;bottom:14px;z-index:9997;border:none;border-radius:30px;padding:12px 18px;font-family:\'Barlow\',sans-serif;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.25);' +
+    (sinVer ? 'background:#DC2626;color:#fff;animation:poPulso 1.2s infinite;' : 'background:#1A1A1A;color:#fff;');
+  b.innerHTML = '🌐 ' + total + ' pedido' + (total === 1 ? '' : 's') + ' pagado' + (total === 1 ? '' : 's') + ' en línea' + (sinVer ? ' · ' + sinVer + ' NUEVO' + (sinVer === 1 ? '' : 'S') : '');
+  if(!document.getElementById('po-estilos')) {
+    var st = document.createElement('style'); st.id = 'po-estilos';
+    st.textContent = '@keyframes poPulso{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}';
+    document.head.appendChild(st);
+  }
+}
+
+// ── Bandeja ──
+function abrirPedidosOnline() {
+  var m = document.getElementById('po-modal');
+  if(!m) {
+    m = document.createElement('div');
+    m.id = 'po-modal';
+    m.style.cssText = 'position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,0.6);display:flex;align-items:flex-start;justify-content:center;padding:20px 12px;overflow-y:auto;';
+    m.onclick = function(e){ if(e.target === m) m.remove(); };
+    document.body.appendChild(m);
+  }
+  poRenderModal();
+}
+function poRenderModal() {
+  var m = document.getElementById('po-modal'); if(!m) return;
+  var html = '<div style="background:#fff;border-radius:14px;padding:20px;max-width:640px;width:100%;">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
+      '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:22px;letter-spacing:1px;">🌐 PEDIDOS PAGADOS EN LÍNEA</div>' +
+      '<button class="btn btn-gris" onclick="document.getElementById(\'po-modal\').remove()" style="font-size:12px;padding:6px 12px;">Cerrar</button>' +
+    '</div>' +
+    '<div style="font-size:11px;color:#6B6560;margin-bottom:12px;">Ya están cobrados. Conviértelos en Nota de Venta para que entren a ruta y descuenten inventario. El más antiguo sale primero.</div>';
+  if(!poLista.length) html += '<div style="padding:20px;text-align:center;color:#6B6560;">No hay pedidos en línea pendientes 🎉</div>';
+  poLista.forEach(function(p){
+    var d = p.direccion || {};
+    var sinClave = (p.productos || []).filter(function(x){ return !x.clave; }).length;
+    html += '<div style="border:2px solid ' + (p.vistoPor ? '#E0DBD3' : '#DC2626') + ';border-radius:10px;padding:12px;margin-bottom:10px;">' +
+      '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+        '<div><div style="font-weight:700;font-size:14px;">' + htmlSeguro(p.cliente && p.cliente.nombre) + (p.vistoPor ? '' : ' <span style="background:#DC2626;color:#fff;border-radius:10px;padding:1px 8px;font-size:10px;">NUEVO</span>') + '</div>' +
+        '<div style="font-size:11px;color:#6B6560;">' + htmlSeguro(poCanalLabel(p)) + ' · ' + htmlSeguro(p.pagadoEn ? new Date(p.pagadoEn).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }) : '') + '</div></div>' +
+        '<div style="text-align:right;"><div style="font-weight:700;font-size:16px;color:#16A34A;">' + poFmt(p.total) + ' ✅ PAGADO</div>' +
+        '<div style="font-size:11px;color:#6B6560;">' + (p.flete > 0 ? 'Incluye flete ' + poFmt(p.flete) : (p.modoEntrega === 'envio' ? 'Envío gratis' : '')) + '</div></div>' +
+      '</div>' +
+      '<div style="font-size:12px;margin-top:8px;">📞 ' + htmlSeguro(p.cliente && p.cliente.telefono || 'sin teléfono') + '</div>' +
+      (p.modoEntrega === 'recoge'
+        ? '<div style="font-size:12px;margin-top:4px;">🏪 <b>Recoge en sucursal</b></div>'
+        : '<div style="font-size:12px;margin-top:4px;">📍 ' + htmlSeguro([d.calle, d.colonia, d.alcaldiaMunicipio].filter(Boolean).join(', ')) + ' · CP ' + htmlSeguro(d.cp || '—') +
+          (p.cpValido ? '' : ' <span style="background:#FEE2E2;color:#DC2626;border-radius:10px;padding:1px 8px;font-size:10px;font-weight:700;">⚠️ CP FUERA DE ZONA — llama al cliente antes de despachar</span>') + '</div>') +
+      (p.notaCliente ? '<div style="font-size:11px;margin-top:4px;color:#6B6560;">📝 ' + htmlSeguro(p.notaCliente) + '</div>' : '') +
+      '<div style="font-size:12px;margin-top:6px;background:#F5F2EE;border-radius:8px;padding:8px;">' +
+        (p.productos || []).map(function(x){ return htmlSeguro(x.cant + ' × ' + x.desc) + (x.clave ? ' <span style="color:#6B6560;">(' + htmlSeguro(x.clave) + ')</span>' : ' <span style="color:#DC2626;">(sin clave)</span>'); }).join('<br>') +
+      '</div>' +
+      (sinClave ? '<div style="font-size:10px;color:#B45309;margin-top:4px;">' + sinClave + ' producto(s) sin clave del CRM: no descontarán inventario. Ajústalos al convertir si hace falta.</div>' : '') +
+      '<div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;">' +
+        '<button class="btn btn-naranja" onclick="poConvertirANota(\'' + p._id + '\')" style="font-size:12px;padding:8px 14px;flex:2;">🎯 Convertir a Nota de Venta</button>' +
+        (p.vistoPor ? '' : '<button class="btn btn-gris" onclick="poMarcarVisto(\'' + p._id + '\')" style="font-size:12px;padding:8px 14px;flex:1;">👁️ Ya lo vi</button>') +
+        (p.cliente && p.cliente.telefono ? '<button class="btn btn-verde" onclick="poWhatsAppCliente(\'' + p._id + '\')" style="font-size:12px;padding:8px 14px;flex:1;">📱 Avisar al cliente</button>' : '') +
+      '</div>' +
+    '</div>';
+  });
+  html += '</div>';
+  m.innerHTML = html;
+}
+
+function poMarcarVisto(id) {
+  db.collection('pedidos_online').doc(id).update({ vistoPor: currentUser ? currentUser.name : 'CRM', vistoEn: Date.now() })
+    .catch(function(e){ console.log(e); showToast('⚠️ No se pudo marcar como visto'); });
+}
+
+function poWhatsAppCliente(id) {
+  var p = poLista.find(function(x){ return x._id === id; }); if(!p) return;
+  var t = String(p.cliente.telefono || '').replace(/[^0-9]/g, '');
+  var num = t.indexOf('52') === 0 && t.length > 10 ? t : '52' + t;
+  var msg = 'Hola ' + (p.cliente.nombre || '') + ', somos Materiales Troncoso. Recibimos tu pago de ' + poFmt(p.total) + ' (' + (p.folioExterno || '') + '). ' +
+    (p.modoEntrega === 'recoge' ? 'Tu pedido estará listo para recoger en Eje 3 Oriente 943, Iztacalco.' : 'Tu pedido entra a ruta: te llamamos antes de salir. La entrega es a pie de camión / planta baja.') + ' ¡Gracias por tu compra!';
+  window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(msg), '_blank');
+  if(!p.vistoPor) poMarcarVisto(id);
+}
+
+// ── Convertir a Nota de Venta: reutiliza el modal "Confirmar Venta" de siempre ──
+function poConvertirANota(id) {
+  var p = poLista.find(function(x){ return x._id === id; }); if(!p) return;
+  if(!p.vistoPor) poMarcarVisto(id);
+  var pm = document.getElementById('po-modal'); if(pm) pm.remove();
+  var lineaFlete = (p.flete > 0) ? { clave: '', desc: 'FLETE LOCAL (cobrado en línea)', cant: 1, precio: p.flete, imp: p.flete } : null;
+
+  var abrir = function(cot, docId){
+    cot.pedidoOnlineId = p._id;              // en memoria: al confirmar, se marca CONVERTIDO
+    mostrarModalPedido(cot, docId);
+    var dir = p.direccion ? [p.direccion.calle, p.direccion.colonia, p.direccion.alcaldiaMunicipio, p.direccion.cp ? 'CP ' + p.direccion.cp : '', p.direccion.referencias].filter(Boolean).join(', ') : '';
+    var set = function(idCampo, v){ var el = document.getElementById(idCampo); if(el && v !== undefined && v !== null) el.value = v; };
+    set('mp-direccion', dir || cot.clienteDom || '');
+    set('mp-telefono', (p.cliente && p.cliente.telefono) || cot.clienteTel || '');
+    set('mp-tipo', p.modoEntrega === 'recoge' ? 'recoger' : 'propia');
+    set('mp-pago', p.canal === 'shopify' ? 'shopify' : 'stripe');
+    actualizarAnticipoPorFormaPago(cot.total || 0);
+    set('mp-anticipo', cot.total || 0);
+    actualizarSaldoPedidoModal(cot.total || 0);
+  };
+
+  if(p.cotizacionId) {
+    // Viene de un link de Stripe generado en el CRM: se usa la misma cotización
+    var idx = cotizaciones.findIndex(function(c){ return c._docId === p.cotizacionId; });
+    var conCot = function(cot){
+      if(lineaFlete && !cot.fleteEnLineaAgregado) {
+        cot.productos = (cot.productos || []).concat([lineaFlete]);
+        cot.total = Math.round(((cot.total || 0) + p.flete) * 100) / 100;
+        cot.fleteEnLineaAgregado = true;
+        db.collection('cotizaciones').doc(cot._docId).update({ productos: cot.productos, total: cot.total, fleteEnLineaAgregado: true })
+          .catch(function(e){ console.log('Error agregando flete a la cotización:', e); });
+      }
+      abrir(cot, cot._docId);
+    };
+    if(idx >= 0) { conCot(cotizaciones[idx]); return; }
+    db.collection('cotizaciones').doc(p.cotizacionId).get().then(function(d){
+      if(!d.exists) { showToast('⚠️ No encontré la cotización de este pago'); return; }
+      var cot = Object.assign({ _docId: d.id }, d.data());
+      cotizaciones.unshift(cot);
+      conCot(cot);
+    });
+    return;
+  }
+
+  // Shopify (o link hecho a mano en Stripe): se crea una cotización con lo cobrado y de ahí la NV.
+  // Si ya se había creado (se cerró el modal sin confirmar), se reutiliza.
+  var yaCreada = cotizaciones.find(function(c){ return c.origenOnline && c.origenOnline.pedidoOnlineId === p._id && c.status !== 'cerrado'; });
+  if(yaCreada) { abrir(yaCreada, yaCreada._docId); return; }
+  var prods = (p.productos || []).map(function(x){ return { desc: x.desc, cant: x.cant, precio: x.precio, imp: x.imp, clave: x.clave || '' }; });
+  if(lineaFlete) prods.push(lineaFlete);
+  var sub = prods.reduce(function(s, x){ return s + (Number(x.imp) || 0); }, 0);
+  var rs = (poConfig && RAZONES[poConfig.rsVentasEnLinea]) ? poConfig.rsVentasEnLinea : 'JMG';
+  var cot = {
+    folio: folioActual,
+    fecha: new Date().toLocaleDateString('es-MX'),
+    timestamp: Date.now(),
+    cliente: (p.cliente && p.cliente.nombre) || 'Cliente en línea',
+    clienteId: null,
+    clienteTel: (p.cliente && p.cliente.telefono) || '',
+    clienteDom: p.direccion ? [p.direccion.calle, p.direccion.alcaldiaMunicipio].filter(Boolean).join(', ') : '',
+    rs: rs, rsNombre: RAZONES[rs].nombre, rsRFC: RAZONES[rs].rfc,
+    pago: p.canal === 'shopify' ? 'shopify' : 'stripe',
+    terminal: null, tipoTarjeta: null, comisionEstimadaTexto: '',
+    prob: 'alta',
+    notas: 'Pagado en línea · ' + poCanalLabel(p),
+    productos: prods,
+    subtotal: Math.round(sub * 100) / 100,
+    descuento: Math.max(0, Math.round((sub - p.total) * 100) / 100),
+    total: p.total,
+    status: 'pendiente',
+    creadoPor: currentUser ? currentUser.name : 'CRM',
+    origenOnline: { canal: p.canal, pedidoOnlineId: p._id, folioExterno: p.folioExterno || '' },
+    cpEntrega: p.direccion ? (p.direccion.cp || null) : null,
+    modoEntrega: p.modoEntrega || 'envio'
+  };
+  db.collection('cotizaciones').add(cot).then(function(ref){
+    cot._docId = ref.id;
+    cotizaciones.unshift(cot);
+    folioActual++;
+    abrir(cot, ref.id);
+  }).catch(function(e){ console.log(e); showToast('⚠️ No se pudo preparar la Nota de Venta'); });
+}
+
+// Lo llama confirmarCierrePedido cuando la NV se guardó bien
+function poMarcarConvertido(cot, pedidoDocId) {
+  if(!cot || !cot.pedidoOnlineId || !db) return;
+  db.collection('pedidos_online').doc(cot.pedidoOnlineId).update({
+    status: 'CONVERTIDO', pedidoCRMId: pedidoDocId,
+    convertidoPor: currentUser ? currentUser.name : 'CRM', convertidoEn: Date.now()
+  }).catch(function(e){ console.log('Error marcando pedido en línea convertido:', e); });
+}
+
+// ════ FASE 2 — Link de pago Stripe desde Seguimiento ════
+function poBadgePagoOnline(c) {
+  var po = c.pagoOnline; if(!po) return '';
+  if(po.estado === 'PAGADA') return '<span style="background:#DCFCE7;color:#16A34A;border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">✅ PAGADA EN LÍNEA ' + poFmt(po.montoCobrado || po.monto) + '</span>';
+  if(po.estado === 'LINK_ENVIADO') return '<span style="background:#EDE9FE;color:#6D28D9;border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">💳 Link enviado ' + poFmt(po.monto) + '</span>';
+  if(po.estado === 'PAGO_FALLIDO') return '<span style="background:#FEE2E2;color:#DC2626;border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">⚠️ Pago falló</span>';
+  return '';
+}
+function poBotonLinkPago(c) {
+  if(!c._docId || c.status === 'cerrado' || c.status === 'perdido') return '';
+  if(c.pagoOnline && c.pagoOnline.estado === 'PAGADA') return '';
+  return '<button class="btn" onclick="abrirLinkPagoStripe(\'' + c._docId + '\')" style="font-size:10px;padding:5px 10px;background:#635BFF;color:#fff;">💳 ' + (c.pagoOnline && c.pagoOnline.url ? 'Link de pago' : 'Crear Link de Pago Stripe') + '</button>';
+}
+
+function abrirLinkPagoStripe(docId) {
+  var cot = cotizaciones.find(function(c){ return c._docId === docId; }); if(!cot) return;
+  var prev = document.getElementById('lp-modal'); if(prev) prev.remove();
+  var m = document.createElement('div');
+  m.id = 'lp-modal';
+  m.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;padding:16px;';
+  m.onclick = function(e){ if(e.target === m) m.remove(); };
+  var modo = cot.modoEntrega || 'envio';
+  m.innerHTML = '<div style="background:#fff;border-radius:14px;padding:20px;max-width:440px;width:100%;">' +
+    '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:22px;letter-spacing:1px;">💳 LINK DE PAGO · COT-' + String(cot.folio).padStart(3, '0') + '</div>' +
+    '<div style="font-size:12px;color:#6B6560;margin-bottom:12px;">' + htmlSeguro(cot.cliente) + ' · Materiales ' + poFmt(cot.total) + '</div>' +
+    '<label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:#6B6560;margin-bottom:4px;">Entrega</label>' +
+    '<select id="lp-modo" onchange="poPreviewLink(\'' + docId + '\')" style="width:100%;border:1.5px solid #D8D0C8;border-radius:8px;padding:9px 11px;margin-bottom:10px;font-size:13px;">' +
+      '<option value="envio"' + (modo === 'envio' ? ' selected' : '') + '>🚛 Envío a domicilio (pie de camión)</option>' +
+      '<option value="recoge"' + (modo === 'recoge' ? ' selected' : '') + '>🏪 Recoge en sucursal</option>' +
+    '</select>' +
+    '<div id="lp-cp-wrap"><label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:#6B6560;margin-bottom:4px;">Código postal de entrega</label>' +
+    '<input id="lp-cp" inputmode="numeric" maxlength="5" value="' + htmlSeguro(cot.cpEntrega || '') + '" oninput="poPreviewLink(\'' + docId + '\')" placeholder="5 dígitos" style="width:100%;border:1.5px solid #D8D0C8;border-radius:8px;padding:9px 11px;margin-bottom:10px;font-size:13px;"></div>' +
+    '<div id="lp-preview" style="background:#F5F2EE;border-radius:8px;padding:10px;font-size:12px;margin-bottom:12px;"></div>' +
+    '<div id="lp-resultado"></div>' +
+    '<div style="display:flex;gap:8px;">' +
+      '<button class="btn btn-gris" onclick="document.getElementById(\'lp-modal\').remove()" style="flex:1;padding:11px;">Cancelar</button>' +
+      '<button id="lp-btn" onclick="poGenerarLink(\'' + docId + '\')" style="flex:2;padding:11px;border:none;border-radius:8px;background:#635BFF;color:#fff;font-weight:700;cursor:pointer;">Generar link</button>' +
+    '</div></div>';
+  document.body.appendChild(m);
+  (poConfig ? Promise.resolve(poConfig) : poCargarConfig()).then(function(){ poPreviewLink(docId); });
+  if(cot.pagoOnline && cot.pagoOnline.url && cot.pagoOnline.estado === 'LINK_ENVIADO') poMostrarResultadoLink(cot, { url: cot.pagoOnline.url, monto: cot.pagoOnline.monto, flete: cot.pagoOnline.flete, materiales: cot.pagoOnline.materiales, reutilizado: true });
+}
+
+// Vista previa (solo informativa: el monto real lo calcula el servidor)
+function poPreviewLink(docId) {
+  var cot = cotizaciones.find(function(c){ return c._docId === docId; }); if(!cot) return;
+  var modo = document.getElementById('lp-modo').value;
+  document.getElementById('lp-cp-wrap').style.display = modo === 'envio' ? '' : 'none';
+  var cfg = poConfig || { umbralEnvioGratis: 2000, tarifaFlete: null };
+  var mat = cot.total || 0, html = 'Materiales: <b>' + poFmt(mat) + '</b><br>';
+  if(modo === 'recoge') html += 'Flete: $0.00 (recoge en Eje 3 Oriente 943)';
+  else if(mat >= cfg.umbralEnvioGratis) html += '🎉 <b>Envío GRATIS</b> (pedido de ' + poFmt(cfg.umbralEnvioGratis) + ' o más)';
+  else if(typeof cfg.tarifaFlete === 'number') html += 'Flete local: <b>' + poFmt(cfg.tarifaFlete) + '</b> · Total: <b>' + poFmt(mat + cfg.tarifaFlete) + '</b><br><span style="color:#16A34A;">💡 Si agrega ' + poFmt(cfg.umbralEnvioGratis - mat) + ' más, el envío es gratis.</span>';
+  else html += '<span style="color:#DC2626;">⚠️ Gerencia no ha definido la tarifa de flete. Usa "Recoge en sucursal" o sube el pedido a ' + poFmt(cfg.umbralEnvioGratis) + '.</span>';
+  document.getElementById('lp-preview').innerHTML = html;
+}
+
+function poGenerarLink(docId) {
+  var cot = cotizaciones.find(function(c){ return c._docId === docId; }); if(!cot) return;
+  var modo = document.getElementById('lp-modo').value;
+  var cp = (document.getElementById('lp-cp').value || '').replace(/\D/g, '');
+  if(modo === 'envio' && cp.length < 4) { showToast('⚠️ Captura el código postal de entrega'); return; }
+  if(!firebase.functions) { showToast('⚠️ Falta cargar Firebase Functions'); return; }
+  var btn = document.getElementById('lp-btn'); btn.disabled = true; btn.textContent = 'Generando…';
+  firebase.functions().httpsCallable('crearLinkPagoStripe')({ cotizacionId: docId, modoEntrega: modo, cp: cp }).then(function(r){
+    var d = r.data;
+    cot.modoEntrega = modo; cot.cpEntrega = cp || null;
+    cot.pagoOnline = Object.assign({}, cot.pagoOnline || {}, { estado: 'LINK_ENVIADO', url: d.url, monto: d.monto, flete: d.flete, materiales: d.materiales, modoEntrega: modo });
+    poMostrarResultadoLink(cot, d);
+    btn.textContent = 'Generar de nuevo'; btn.disabled = false;
+    if(document.getElementById('seg-list')) renderSeguimiento();
+  }).catch(function(e){
+    console.log('crearLinkPagoStripe:', e);
+    showToast('⚠️ ' + (e && e.message ? e.message : 'No se pudo crear el link'));
+    btn.textContent = 'Generar link'; btn.disabled = false;
+  });
+}
+
+function poMensajeLinkWA(cot, d) {
+  var folio = 'COT-' + String(cot.folio).padStart(3, '0');
+  var msg = 'Hola ' + (cot.cliente || '') + ', le compartimos su link de pago seguro de Materiales Troncoso:\n\n' +
+    '🧾 ' + folio + '\n' +
+    '💰 Total: ' + poFmt(d.monto) + (d.flete > 0 ? ' (incluye flete ' + poFmt(d.flete) + ')' : (cot.modoEntrega === 'envio' ? ' · Envío GRATIS' : '')) + '\n' +
+    '👉 ' + d.url + '\n\n' +
+    (cot.modoEntrega === 'recoge'
+      ? 'Al pagar, su material queda listo para recoger en Eje 3 Oriente 943, Iztacalco.'
+      : 'Al pagar, su pedido entra a ruta y le llamamos antes de salir. Entrega a pie de camión / planta baja (CDMX y Zona Metropolitana).');
+  var cfg = poConfig || { umbralEnvioGratis: 2000 };
+  if(cot.modoEntrega === 'envio' && d.flete > 0) msg += '\n\n💡 Si su pedido llega a ' + poFmt(cfg.umbralEnvioGratis) + ', el envío es GRATIS.';
+  return msg;
+}
+function poMostrarResultadoLink(cot, d) {
+  var el = document.getElementById('lp-resultado'); if(!el) return;
+  window._poUltimoLink = { cot: cot, d: d };
+  el.innerHTML = '<div style="background:#EDE9FE;border-radius:8px;padding:10px;margin-bottom:12px;font-size:12px;">' +
+    '<div style="font-weight:700;margin-bottom:4px;">' + (d.reutilizado ? 'Link vigente' : '✅ Link creado') + ' · ' + poFmt(d.monto) + '</div>' +
+    '<input readonly value="' + htmlSeguro(d.url) + '" onclick="this.select()" style="width:100%;border:1px solid #C4B5FD;border-radius:6px;padding:7px;font-size:12px;margin-bottom:8px;">' +
+    '<div style="display:flex;gap:6px;">' +
+      '<button class="btn btn-gris" onclick="poCopiarLink()" style="flex:1;font-size:12px;padding:8px;">📋 Copiar mensaje</button>' +
+      (cot.clienteTel ? '<button class="btn btn-verde" onclick="poEnviarLinkWA()" style="flex:1;font-size:12px;padding:8px;">📱 Enviar por WhatsApp</button>' : '') +
+    '</div>' +
+    '<div style="font-size:10px;color:#6B6560;margin-top:6px;">Es de un solo uso. Cuando el cliente pague, la cotización se marca PAGADA sola y te avisa la bandeja 🌐.</div>' +
+  '</div>';
+}
+function poCopiarLink() {
+  var u = window._poUltimoLink; if(!u) return;
+  var t = poMensajeLinkWA(u.cot, u.d);
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function(){ showToast('📋 Mensaje copiado'); })
+    .catch(function(){ prompt('Copia el mensaje:', t); });
+}
+function poEnviarLinkWA() {
+  var u = window._poUltimoLink; if(!u || !u.cot.clienteTel) return;
+  var t = String(u.cot.clienteTel).replace(/[^0-9]/g, '');
+  var num = t.indexOf('52') === 0 && t.length > 10 ? t : '52' + t;
+  window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(poMensajeLinkWA(u.cot, u.d)), '_blank');
+}
 </script>
 </body>
 </html>
