@@ -854,10 +854,6 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
               <div id="nc-cliente-lista" style="border:1px solid var(--borde);border-radius:8px;max-height:150px;overflow-y:auto;display:none;position:absolute;background:#fff;z-index:100;width:100%;box-shadow:0 4px 12px rgba(0,0,0,0.1);"></div>
             </div>
             <div class="field">
-              <label>¿Liga a cotización anterior? (folio)</label>
-              <input type="number" id="nc-cot-folio" placeholder="ej: 42" oninput="buscarCotizacionNC()">
-            </div>
-            <div class="field">
               <label>Tipo de nota de crédito</label>
               <select id="nc-tipo" onchange="ncTipoCambio()">
                 <option value="devolucion_efectivo">Devolución en efectivo</option>
@@ -5924,7 +5920,7 @@ function cortesDocs(snap) {
 // Una NV cobra "total − saldo a crédito − saldo a favor aplicado": una venta
 // híbrida (parte hoy, resto a crédito) no mete a la caja el total completo.
 function sumarCobrosPorMetodo(pedidos, tickets, abonos) {
-  var r = { efectivo:0, tarjeta:0, tarjetaOps:0, transferencia:0, transferenciaOps:0, enLinea:0, enLineaOps:0, comision:0, terminales:{} };
+  var r = { efectivo:0, tarjeta:0, tarjetaOps:0, transferencia:0, transferenciaOps:0, enLinea:0, enLineaOps:0, comision:0, terminales:{}, canceladasConservadas:0, canceladasConservadasOps:0 };
   TERMINALES_CORTE.forEach(function(t){ r.terminales[t.key] = { monto:0, comision:0 }; });
 
   function registrarCobro(metodo, monto, terminal, tipoTarjeta) {
@@ -5957,7 +5953,13 @@ function sumarCobrosPorMetodo(pedidos, tickets, abonos) {
   }
 
   (pedidos || []).forEach(function(p){
-    if(p.s === 'cancelado') return;
+    if(p.s === 'cancelado') {
+      // Nota cancelada DESPUÉS de entregarse cuyo dinero se quedó como saldo a favor (o se devolvió con una salida
+      // de caja aparte): ese dinero sí estuvo en la caja ese día, así que se sigue contando aquí.
+      if(!p.cobroConservado) return;
+      r.canceladasConservadas += corteNum(p.montoDestinoDinero);
+      r.canceladasConservadasOps++;
+    }
     if(p.pago === 'mixto' && p.pagos) {
       p.pagos.forEach(function(sub){ registrarCobro(sub.metodo, corteNum(sub.monto), sub.terminal, sub.tipoTarjeta); });
       return;
@@ -6080,6 +6082,7 @@ function renderCorteAuto(d, opts) {
   html += filaCorte('🏦 Transferencias <span style="font-size:10px;color:var(--suave);">(' + d.transferenciaOps + ' op.)</span>', fmtMoney(d.transferencia));
   html += '<div style="font-size:10px;color:var(--suave);padding:0 0 2px 20px;">Confirmadas: ' + fmtMoney(d.transferConfirmadas) + ' (' + d.transferConfirmadasOps + ')</div>';
   if(d.enLinea > 0.004) html += filaCorte('🌐 Pagado en línea (Stripe/Shopify) <span style="font-size:10px;color:var(--suave);">(' + d.enLineaOps + ' op.)</span>', fmtMoney(d.enLinea));
+  if(d.canceladasConservadasOps > 0) html += '<div style="font-size:10px;color:#92400E;padding:2px 0 4px 4px;">↩️ Incluye ' + fmtMoney(d.canceladasConservadas) + ' de ' + d.canceladasConservadasOps + ' nota(s) cancelada(s) tras entrega: ese dinero quedó como saldo a favor del cliente o se le devolvió (la devolución en efectivo aparece en Salidas).</div>';
   html += filaCorte('📊 TOTAL VENTAS', fmtMoney(d.totalVentas), { bold:true, borde:true, size:13 }) +
     filaCorte('💸 Comisiones terminal', fmtResta(d.comision), { color:'#DC2626' }) +
     filaCorte('📊 NETO', fmtMoney(d.neto), { bold:true, color:'var(--naranja)', size:13 }) +
@@ -7265,7 +7268,6 @@ const TIPOS_NC = {
 
 var notasCredito = [];
 var clienteNC = null;
-var cotizacionNC = null;
 var ncPedidoOrigen = null;
 var folioNCActual = 1;
 var ncProdIdx = 0;
@@ -7322,22 +7324,6 @@ function elegirClienteNC(id) {
   document.getElementById('nc-cliente-input').value = c.nombre;
   document.getElementById('nc-cliente-lista').style.display = 'none';
 }
-function buscarCotizacionNC() {
-  const folio = parseInt(document.getElementById('nc-cot-folio').value||0,10);
-  if(!folio) { cotizacionNC = null; return; }
-  const cot = cotizaciones.find(c => c.folio === folio);
-  if(cot) {
-    cotizacionNC = cot;
-    if(!clienteNC && cot.cliente) {
-      document.getElementById('nc-cliente-input').value = cot.cliente;
-      clienteNC = { id: cot.clienteId, nombre: cot.cliente, telefono: cot.clienteTel };
-    }
-    showToast('Cotización #' + folio + ' encontrada — ' + cot.cliente);
-  } else {
-    cotizacionNC = null;
-  }
-}
-
 // ════ NC — productos y totales ════
 // prefill opcional: {clave, desc, precio, cant, max} — lo usa
 // precargarNCDesdeNV() para partir de los productos reales de la NV en vez
@@ -7626,8 +7612,6 @@ function guardarNC() {
     clienteTel: clienteNC?.telefono || '',
     pedidoId: ncPedidoOrigen ? ncPedidoOrigen._docId : null,
     nvFolio: ncPedidoOrigen ? ncPedidoOrigen.id : null,
-    cotizacionFolio: cotizacionNC ? cotizacionNC.folio : null,
-    cotizacionId: cotizacionNC ? (cotizacionNC._docId || null) : null,
     tipo: tipo,
     tipoLabel: TIPOS_NC[tipo],
     motivo: motivo,
@@ -7653,15 +7637,12 @@ function guardarNC() {
     if(banner) banner.style.display = 'none';
     var clienteInputEl = document.getElementById('nc-cliente-input');
     if(clienteInputEl) clienteInputEl.value = '';
-    var cotFolioEl = document.getElementById('nc-cot-folio');
-    if(cotFolioEl) cotFolioEl.value = '';
     document.getElementById('nc-motivo').value = '';
     document.getElementById('nc-notas').value = '';
     ncTipoCambio();
     document.getElementById('nc-desc').value = '0';
     document.getElementById('nc-prod-body').innerHTML = '';
     clienteNC = null;
-    cotizacionNC = null;
     recalcularNC();
     renderNCRecientes();
   }
@@ -7702,7 +7683,7 @@ function guardarNC() {
     var pendientes = [];
     if(nc.formaPago === 'efectivo' && nc.tipo !== 'credito_proxima') {
       pendientes.push(db.collection('salidas').add({
-        fecha: nc.fecha,
+        fecha: fechaISOLocal(),   // formato del corte (AAAA-MM-DD); con nc.fecha (dd/mm/aaaa) la salida nunca aparecía en el corte
         timestamp: Date.now(),
         tipo: 'devolucion',
         tipoLabel: '↩️ Devolución a cliente',
@@ -13308,7 +13289,6 @@ function precargarNCDesdeNV(p) {
 
   ncPedidoOrigen = p;
   clienteNC = null;
-  cotizacionNC = null;
   resolverClienteDePedido(p).then(function(c){
     if(ncPedidoOrigen !== p) return;   // el usuario ya cambió de nota
     clienteNC = c || null;
@@ -13318,8 +13298,6 @@ function precargarNCDesdeNV(p) {
 
   var clienteInput = document.getElementById('nc-cliente-input');
   if(clienteInput) clienteInput.value = p.cliente || p.c || '';
-  var cotFolioInput = document.getElementById('nc-cot-folio');
-  if(cotFolioInput) cotFolioInput.value = '';
   var rsSelect = document.getElementById('nc-rs');
   if(rsSelect && p.razonSocial) rsSelect.value = p.razonSocial;
 
@@ -13951,12 +13929,31 @@ function abrirDetalleTicket(docId) {
       filas +
       '<div style="margin-top:14px;display:flex;gap:6px;flex-wrap:wrap;">' +
         '<button class="btn btn-naranja" onclick="imprimirTicketVenta(ticketsCache.find(function(x){return x._docId===\''+t._docId+'\';}))" style="font-size:11px;padding:7px 12px;">🖨️ Imprimir ticket</button>' +
+        (!cancelado && puedeCrearNC() && ticketEsDeCliente(t) ? '<button class="btn btn-gris" onclick="ncDesdeTicket(\''+t._docId+'\');document.getElementById(\'modal-detalle-tk\').remove();" style="font-size:11px;padding:7px 12px;">🧾 Nota de crédito</button>' : '') +
         cancelBtn +
       '</div>' +
       '<button class="btn btn-gris" onclick="document.getElementById(\'modal-detalle-tk\').remove()" style="width:100%;margin-top:16px;">Cerrar</button>' +
     '</div>';
   modal.onclick = function(){ modal.remove(); };
   document.body.appendChild(modal);
+}
+
+// Un ticket a nombre de un cliente (no Público General) puede llevar nota de crédito, igual que una nota de venta
+function ticketEsDeCliente(t) {
+  if(t.clienteId) return true;
+  var n = normalizar(t.cliente || '');
+  return !!n && n !== 'publico general' && n !== 'publico en general';
+}
+function ncDesdeTicket(docId) {
+  if(!puedeCrearNC()) { showToast('⚠️ Sin permisos para crear notas de crédito'); return; }
+  var t = ticketsCache.find(function(x){ return x._docId === docId; });
+  if(!t) return;
+  if(t.status === 'cancelado') { showToast('Ese ticket está cancelado'); return; }
+  if(!ticketEsDeCliente(t)) { showToast('⚠️ Las notas de crédito solo van en tickets a nombre de un cliente'); return; }
+  var rs0 = String(t.razonSocial || '').split('-')[0];
+  var origen = { _docId: t._docId, id: t.folio, cliente: t.cliente, clienteId: t.clienteId || null, productos: t.productos || [], razonSocial: RAZONES[rs0] ? rs0 : '', esTicket: true };
+  switchTab('nc', document.getElementById('tab-nc-btn'));
+  setTimeout(function(){ precargarNCDesdeNV(origen); }, 300);
 }
 
 function cancelarTicket(docId) {
@@ -14423,8 +14420,9 @@ function notaCancelacionHTML(p) {
   if(normStatusPedido(p) !== 'cancelado') return '';
   var motivo = p.motivoCancelacion ? String(p.motivoCancelacion).replace(/&/g,'&amp;').replace(/</g,'&lt;') : 'sin motivo capturado';
   return '<div style="margin-top:8px;background:#FEE2E2;border-radius:8px;padding:8px 10px;font-size:12px;color:#991B1B;">' +
-    '❌ <b>Nota cancelada' + (p.canceladaTrasEntrega ? ' (ya estaba entregada)' : '') + '.</b> Motivo: ' + motivo +
+    '❌ <b>Nota cancelada' + (p.canceladaTrasEntrega ? ' (ya estaba entregada)' : '') + '.</b> ' + (p.canceladaTrasEntrega ? 'Qué pasó: ' : 'Motivo: ') + motivo +
     (p.canceladaTrasEntrega ? '<br>' + (p.materialRegresado === false ? '📦 El material NO regresó a bodega: el inventario no se tocó.' : '📦 El material regresó a bodega: se regresó al inventario.') : '') +
+    (p.cobroConservado ? '<br>' + (p.destinoDinero === 'saldo_favor' ? '💰 ' + fmtMoney(p.montoDestinoDinero) + ' quedaron como saldo a favor del cliente.' : '↩️ Se le devolvió el dinero al cliente (' + fmtMoney(p.montoDestinoDinero) + ').') : '') +
     '</div>';
 }
 
@@ -14434,33 +14432,190 @@ function cancelarPedido(docId) {
   if(idx < 0) return;
   var pedido = pedidosCache[idx];
   if(pedido.s === 'cancelado') { showToast('Esa nota ya está cancelada'); return; }
-  var entregada = normStatusPedido(pedido) === 'entregado';
-  if(entregada && !(currentUser && (currentUser.role === 'Gerencia' || currentUser.role === 'Director'))) { showToast('Una nota ya entregada solo la cancela Gerencia o Director'); return; }
-  var motivo = prompt(entregada ? 'Esta nota YA FUE ENTREGADA. Motivo de la cancelación (obligatorio):' : 'Motivo de la cancelación:');
-  if(motivo === null) return;
-  if(entregada && !motivo.trim()) { showToast('⚠️ Escribe el motivo: la nota ya estaba entregada'); return; }
-  if(!confirm((entregada ? '⚠️ Esta nota YA FUE ENTREGADA al cliente.\n\n' : '') + '¿Confirmar cancelación de la nota de venta?' + (corteNum(pedido.saldoFavorAplicado) > 0.004 ? '\n\nEsta nota se pagó con saldo a favor (' + fmtMoney(pedido.saldoFavorAplicado) + '): al cancelarla ese saldo regresa al cliente.' : ''))) return;
-  // Nota entregada: el material pudo quedarse con el cliente. Solo se regresa al inventario si de verdad volvió a la bodega.
-  var regresaMaterial = true;
-  if(entregada && pedido.inventarioAplicado === true && pedido.inventarioRevertido !== true) {
-    regresaMaterial = confirm('¿El material REGRESÓ a la bodega?\n\nAceptar = se regresa al inventario.\nCancelar = el inventario NO se toca (el cliente se quedó con el material).');
+  // Nota ya ENTREGADA: solo Gerencia/Director, y hay que relatar qué pasó (en lugar de hacer una nota de crédito)
+  if(normStatusPedido(pedido) === 'entregado') {
+    if(!(currentUser && (currentUser.role === 'Gerencia' || currentUser.role === 'Director'))) { showToast('Una nota ya entregada solo la cancela Gerencia o Director'); return; }
+    abrirModalCancelarEntregada(docId);
+    return;
   }
-  var opcionesCancelacion = { entregada: entregada, regresaMaterial: regresaMaterial };
+  var motivo = prompt('Motivo de la cancelación:');
+  if(motivo === null) return;
+  if(!confirm('¿Confirmar cancelación de la nota de venta?' + (corteNum(pedido.saldoFavorAplicado) > 0.004 ? '\n\nEsta nota se pagó con saldo a favor (' + fmtMoney(pedido.saldoFavorAplicado) + '): al cancelarla ese saldo regresa al cliente.' : ''))) return;
+  continuarCancelacionPedido(docId, pedido, motivo, { entregada: false, regresaMaterial: true });
+}
+
+// Revisa si hay saldo a favor que regresar al cliente y ejecuta la cancelación
+function continuarCancelacionPedido(docId, pedido, motivo, opciones) {
   prepararRestitucionSaldoFavor(pedido, docId).then(function(rest){
     if(rest && rest.sinCliente && !confirm('Esta nota se pagó con ' + fmtMoney(rest.monto) + ' de saldo a favor, pero no se encontró a qué cliente regresarlo.\nSi la cancelas, el saldo NO se devuelve solo (avísale a José Manuel).\n¿Cancelar de todos modos?')) return;
-    ejecutarCancelacionPedido(docId, pedido, motivo, rest && !rest.sinCliente ? rest : null, opcionesCancelacion);
+    ejecutarCancelacionPedido(docId, pedido, motivo, rest && !rest.sinCliente ? rest : null, opciones);
   }).catch(function(e){
     console.log('Error revisando saldo a favor antes de cancelar:', e);
     showToast('⚠️ No se pudo revisar el saldo a favor de esta nota. Revisa tu internet e intenta de nuevo.');
   });
 }
 
+// ════ Cancelar una nota YA ENTREGADA — el relato de qué pasó queda guardado en la nota ════
+var CANCELAR_ENTREGADA_MIN_CARACTERES = 15;
+var cxClienteSaldo = null;   // cliente registrado al que se le deja el saldo a favor
+var cxDocIdActual = null;
+
+// Dinero que el cliente REALMENTE pagó en una nota (sin contar saldo a favor ni lo que quedó a crédito).
+// Mismo criterio que el corte de caja (sumarCobrosPorMetodo).
+function montoCobradoNota(p) {
+  var total = 0, efectivo = 0;
+  if(p.pago === 'mixto' && p.pagos && p.pagos.length) {
+    p.pagos.forEach(function(sub){
+      var m = corteNum(sub.monto);
+      total += m;
+      if(sub.metodo === 'efectivo') efectivo += m;
+    });
+  } else if(p.pago !== 'credito') {
+    total = Math.max(0, corteNum(p.m) - corteNum(p.saldoPendiente) - corteNum(p.saldoFavorAplicado));
+    if(p.pago === 'efectivo') efectivo = total;
+  }
+  return { total: redondearCentavos(total), efectivo: redondearCentavos(efectivo) };
+}
+
+function abrirModalCancelarEntregada(docId) {
+  var pedido = pedidosCache.find(function(p){ return p._docId === docId; });
+  if(!pedido) return;
+  var existente = document.getElementById('modal-cancelar-entregada');
+  if(existente) existente.remove();
+  cxDocIdActual = docId;
+  cxClienteSaldo = null;
+  var pideMaterial = pedido.inventarioAplicado === true && pedido.inventarioRevertido !== true;
+  var conSaldo = corteNum(pedido.saldoFavorAplicado) > 0.004;
+  var dinero = montoCobradoNota(pedido);
+  var modal = document.createElement('div');
+  modal.id = 'modal-cancelar-entregada';
+  modal.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.75);display:flex;align-items:center;justify-content:center;padding:16px;';
+  modal.innerHTML =
+    '<div style="background:#fff;border-radius:14px;padding:22px;max-width:480px;width:100%;max-height:92vh;overflow-y:auto;" onclick="event.stopPropagation();">' +
+      '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:22px;letter-spacing:1px;color:#991B1B;">❌ CANCELAR NOTA YA ENTREGADA</div>' +
+      '<div style="font-size:12px;color:#6B6560;margin-bottom:12px;">' + escHtmlCot(pedido.id || '') + ' · ' + escHtmlCot(pedido.cliente || pedido.c || '') + ' · ' + fmtMoney(pedido.m || 0) + '</div>' +
+      '<div style="background:#FEF3C7;border-radius:8px;padding:9px 11px;font-size:12px;color:#92400E;margin-bottom:12px;">Esta nota ya se entregó al cliente. En vez de hacer una nota de crédito, aquí <b>cuenta qué pasó</b>: queda guardado en la nota con tu nombre y la fecha.</div>' +
+      '<label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:#6B6560;margin-bottom:4px;">¿Por qué se cancela? Relata qué pasó <span style="color:#DC2626;">*</span></label>' +
+      '<textarea id="cx-relato" rows="4" placeholder="Ej.: se capturó mal la nota, el cliente devolvió todo el material, error de precio…" oninput="actualizarContadorCancelarEntregada()" style="width:100%;border:1.5px solid #D8D0C8;border-radius:8px;padding:9px 11px;font-family:\'Barlow\',sans-serif;font-size:13px;resize:vertical;"></textarea>' +
+      '<div id="cx-contador" style="font-size:10px;color:#DC2626;margin:3px 0 10px;">Mínimo ' + CANCELAR_ENTREGADA_MIN_CARACTERES + ' letras</div>' +
+      (pideMaterial
+        ? '<div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#6B6560;margin-bottom:4px;">📦 ¿El material regresó a la bodega?</div>' +
+          '<label style="display:block;font-size:12px;margin-bottom:4px;"><input type="radio" name="cx-material" value="si" checked style="width:auto;margin-right:6px;">Sí, regresó: se regresa al inventario <span style="color:#6B6560;">(lo normal: el pedido se vuelve a hacer)</span></label>' +
+          '<label style="display:block;font-size:12px;margin-bottom:12px;"><input type="radio" name="cx-material" value="no" style="width:auto;margin-right:6px;">No, el cliente se quedó con el material: el inventario no se toca</label>'
+        : '') +
+      (dinero.total > 0.004
+        ? '<div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#6B6560;margin-bottom:4px;">💵 El cliente pagó ' + fmtMoney(dinero.total) + ': ¿qué pasa con ese dinero? <span style="color:#DC2626;">*</span></div>' +
+          '<label style="display:block;font-size:12px;margin-bottom:4px;"><input type="radio" name="cx-dinero" value="saldo" id="cx-dinero-saldo" disabled style="width:auto;margin-right:6px;"><span id="cx-dinero-saldo-txt" style="color:#9CA3AF;">Buscando al cliente…</span></label>' +
+          '<label style="display:block;font-size:12px;margin-bottom:12px;"><input type="radio" name="cx-dinero" value="devolver" style="width:auto;margin-right:6px;">Se le devuelve el dinero' + (dinero.efectivo > 0.004 ? ' <span style="color:#6B6560;">(' + fmtMoney(dinero.efectivo) + ' en efectivo salen de la caja)</span>' : ' <span style="color:#6B6560;">(devuélveselo por el mismo medio en que pagó)</span>') + '</label>'
+        : '') +
+      (conSaldo ? '<div style="background:#FFF6E5;border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:12px;">💰 Esta nota se pagó en parte con saldo a favor (' + fmtMoney(pedido.saldoFavorAplicado) + '): al cancelarla esa parte regresa al cliente como saldo.</div>' : '') +
+      '<div style="display:flex;gap:8px;">' +
+        '<button type="button" class="btn btn-gris" style="flex:1;" onclick="document.getElementById(\'modal-cancelar-entregada\').remove()">No cancelar</button>' +
+        '<button type="button" class="btn btn-naranja" style="flex:1;background:#DC2626;" onclick="confirmarCancelacionEntregada(\'' + docId + '\')">❌ Cancelar nota</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(modal);
+  setTimeout(function(){ var t = document.getElementById('cx-relato'); if(t) t.focus(); }, 50);
+
+  // El saldo a favor solo se puede dejar si el cliente está registrado en Clientes
+  if(dinero.total > 0.004) {
+    resolverClienteDePedido(pedido).catch(function(){ return null; }).then(function(c){
+      if(cxDocIdActual !== docId || !document.getElementById('modal-cancelar-entregada')) return;
+      var radioSaldo = document.getElementById('cx-dinero-saldo');
+      var txt = document.getElementById('cx-dinero-saldo-txt');
+      if(!radioSaldo || !txt) return;
+      if(c && c.id) {
+        cxClienteSaldo = c;
+        radioSaldo.disabled = false;
+        radioSaldo.checked = true;
+        txt.style.color = '';
+        txt.innerHTML = '<b>Queda como saldo a favor</b> de ' + escHtmlCot(c.nombre || pedido.cliente || '') + ': se le descuenta si se vuelve a hacer el pedido';
+      } else {
+        txt.innerHTML = 'Dejarlo como saldo a favor <span style="color:#B45309;">(no se puede: este cliente no está registrado en Clientes)</span>';
+        var radioDev = document.querySelector('input[name="cx-dinero"][value="devolver"]');
+        if(radioDev) radioDev.checked = true;
+      }
+    });
+  }
+}
+function actualizarContadorCancelarEntregada() {
+  var t = document.getElementById('cx-relato');
+  var c = document.getElementById('cx-contador');
+  if(!t || !c) return;
+  var n = t.value.trim().length;
+  if(n >= CANCELAR_ENTREGADA_MIN_CARACTERES) { c.textContent = '✅ Listo'; c.style.color = '#15803D'; }
+  else { c.textContent = 'Faltan ' + (CANCELAR_ENTREGADA_MIN_CARACTERES - n) + ' letras (mínimo ' + CANCELAR_ENTREGADA_MIN_CARACTERES + ')'; c.style.color = '#DC2626'; }
+}
+function confirmarCancelacionEntregada(docId) {
+  var pedido = pedidosCache.find(function(p){ return p._docId === docId; });
+  if(!pedido) return;
+  if(!(currentUser && (currentUser.role === 'Gerencia' || currentUser.role === 'Director'))) { showToast('Una nota ya entregada solo la cancela Gerencia o Director'); return; }
+  if(pedido.s === 'cancelado') { showToast('Esa nota ya está cancelada'); return; }
+  var relato = (document.getElementById('cx-relato').value || '').trim();
+  if(relato.length < CANCELAR_ENTREGADA_MIN_CARACTERES) { showToast('⚠️ Cuenta qué pasó (mínimo ' + CANCELAR_ENTREGADA_MIN_CARACTERES + ' letras): la nota ya estaba entregada'); return; }
+  var regresaMaterial = true;
+  if(pedido.inventarioAplicado === true && pedido.inventarioRevertido !== true) {
+    var marcado = document.querySelector('input[name="cx-material"]:checked');
+    regresaMaterial = !marcado || marcado.value === 'si';
+  }
+  var dinero = montoCobradoNota(pedido);
+  var destino = 'ninguno';
+  if(dinero.total > 0.004) {
+    var marcadoDinero = document.querySelector('input[name="cx-dinero"]:checked');
+    if(!marcadoDinero) { showToast('⚠️ Marca qué pasa con el dinero que pagó el cliente'); return; }
+    destino = marcadoDinero.value;
+    if(destino === 'saldo' && !(cxClienteSaldo && cxClienteSaldo.id)) { showToast('⚠️ Este cliente no está registrado en Clientes: no se le puede dejar saldo a favor'); return; }
+  }
+  var modal = document.getElementById('modal-cancelar-entregada');
+  if(modal) modal.remove();
+  continuarCancelacionPedido(docId, pedido, relato, {
+    entregada: true,
+    regresaMaterial: regresaMaterial,
+    dinero: { destino: destino, total: dinero.total, efectivo: dinero.efectivo, cliente: destino === 'saldo' ? cxClienteSaldo : null }
+  });
+}
+
+// El dinero que pagó el cliente se queda como saldo a favor suyo (para descontarlo si se vuelve a hacer el pedido)
+function agregarSaldoPorCancelacionEnBatch(batch, cliente, monto, ventaId, folio) {
+  batch.set(db.collection('saldos_favor').doc(cliente.id), {
+    clienteId: cliente.id,
+    cliente: cliente.nombre || '',
+    saldo: firebase.firestore.FieldValue.increment(monto)
+  }, { merge: true });
+  batch.set(db.collection('movimientos_saldo_favor').doc(), {
+    clienteId: cliente.id, cliente: cliente.nombre || '', tipo: 'cancelacion_entregada',
+    monto: monto, ventaId: ventaId, folio: folio || '',
+    usuario: currentUser ? currentUser.name : 'Desconocido',
+    fecha: fechaISOLocal(), timestamp: Date.now()
+  });
+}
+// Se le devuelve el dinero: la parte en efectivo sale de la caja el día de la cancelación (igual que una NC en efectivo)
+function agregarSalidaDevolucionCancelacionEnBatch(batch, pedido, ventaId, montoEfectivo) {
+  var rs = pedido.razonSocial || '';
+  batch.set(db.collection('salidas').doc(), {
+    fecha: fechaISOLocal(),
+    timestamp: Date.now(),
+    tipo: 'devolucion',
+    tipoLabel: '↩️ Devolución a cliente',
+    monto: montoEfectivo,
+    concepto: (pedido.id || '') + ' cancelada tras entrega — ' + (pedido.cliente || pedido.c || ''),
+    rs: rs,
+    rsNombre: (RAZONES[rs] && RAZONES[rs].nombre) || '',
+    factura: 'no',
+    registradoPor: currentUser ? currentUser.name : 'Desconocido',
+    status: 'aprobado',
+    pedidoId: ventaId
+  });
+}
+
 function ejecutarCancelacionPedido(docId, pedido, motivo, rest, opciones) {
   opciones = opciones || {};
+  var dn = (opciones.dinero && opciones.dinero.destino !== 'ninguno' && opciones.dinero.total > 0.004) ? opciones.dinero : null;
   var necesitaRevertir = pedido.inventarioAplicado === true && pedido.inventarioRevertido !== true && opciones.regresaMaterial !== false;
   pedido.s = 'cancelado';
   pedido.motivoCancelacion = motivo;
   if(opciones.entregada) { pedido.canceladaTrasEntrega = true; pedido.materialRegresado = opciones.regresaMaterial !== false; }
+  if(dn) { pedido.cobroConservado = true; pedido.destinoDinero = dn.destino === 'saldo' ? 'saldo_favor' : 'devolucion'; pedido.montoDestinoDinero = dn.total; }
   if(db) {
     var payload = {
       s: 'cancelado',
@@ -14470,10 +14625,13 @@ function ejecutarCancelacionPedido(docId, pedido, motivo, rest, opciones) {
     if(opciones.entregada) { payload.canceladaTrasEntrega = true; payload.materialRegresado = opciones.regresaMaterial !== false; }
     if(necesitaRevertir) payload.inventarioRevertido = true;
     if(rest) { payload.saldoFavorRestituido = rest.monto; payload.saldoFavorRestituidoEl = Date.now(); }
+    if(dn) { payload.cobroConservado = true; payload.destinoDinero = dn.destino === 'saldo' ? 'saldo_favor' : 'devolucion'; payload.montoDestinoDinero = dn.total; }
     var batch = db.batch();
     batch.update(db.collection('pedidos').doc(docId), payload);
     if(necesitaRevertir) aplicarDeltasEnBatch(batch, pedido.inventarioDeltas || {}, +1);
     if(rest) agregarRestitucionSaldoFavorEnBatch(batch, rest, docId, pedido.id);
+    if(dn && dn.destino === 'saldo' && dn.cliente && dn.cliente.id) agregarSaldoPorCancelacionEnBatch(batch, dn.cliente, dn.total, docId, pedido.id);
+    if(dn && dn.destino === 'devolver' && dn.efectivo > 0.004) agregarSalidaDevolucionCancelacionEnBatch(batch, pedido, docId, dn.efectivo);
     batch.commit().then(function(){
       if(necesitaRevertir) {
         actualizarCacheLocalInventario(pedido.inventarioDeltas || {}, +1);
@@ -14491,7 +14649,7 @@ function ejecutarCancelacionPedido(docId, pedido, motivo, rest, opciones) {
       });
     }).catch(function(e){ console.log(e); showToast('⚠️ Error al cancelar / revertir inventario'); });
   }
-  showToast('❌ Nota de venta cancelada' + (opciones.entregada ? ' (ya estaba entregada)' : '') + (necesitaRevertir ? ' — inventario revertido' : '') + (rest ? ' — ' + fmtMoney(rest.monto) + ' de saldo a favor regresó a ' + rest.cliente : ''));
+  showToast('❌ Nota de venta cancelada' + (opciones.entregada ? ' (ya estaba entregada)' : '') + (necesitaRevertir ? ' — inventario revertido' : '') + (rest ? ' — ' + fmtMoney(rest.monto) + ' de saldo a favor regresó a ' + rest.cliente : '') + (dn ? (dn.destino === 'saldo' ? ' — ' + fmtMoney(dn.total) + ' quedaron como saldo a favor de ' + ((dn.cliente && dn.cliente.nombre) || 'el cliente') : ' — devuélvele ' + fmtMoney(dn.total) + ' al cliente' + (dn.efectivo > 0.004 ? ' (' + fmtMoney(dn.efectivo) + ' salen de la caja)' : '')) : ''));
   renderActivaPedidos();
 }
 
