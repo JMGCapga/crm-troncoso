@@ -392,10 +392,11 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
           </div>
           <div class="field">
             <label>Forma de pago</label>
-            <select id="cot-pago" onchange="actualizarComisionCot()">
+            <select id="cot-pago" onchange="actualizarComisionCot();verificarNotaCreditoCot()">
               <option value="efectivo">Efectivo</option>
               <option value="transferencia">Transferencia</option>
               <option value="tpv">TPV / Tarjeta</option>
+              <option value="nota_credito">🧾 Nota de crédito (saldo a favor)</option>
               <option value="credito">Crédito</option>
             </select>
           </div>
@@ -599,6 +600,7 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
               <option value="debito">Tarjeta Débito</option>
               <option value="credito">Tarjeta Crédito</option>
               <option value="transferencia">Transferencia</option>
+              <option value="nota_credito">Nota de crédito</option>
             </select>
           </div>
         </div>
@@ -2245,7 +2247,13 @@ function cargarPreciosVolumen(cb) {
 // Retorna null si el producto no tiene escalas configuradas (no se inventan precios)
 function getPrecioProducto(clave, cantidad, canal) {
   var producto = precioVolumenCache[clave];
-  if(!producto || !producto.escalas || !producto.escalas.length) return null;
+  if(!producto || !producto.escalas || !producto.escalas.length) {
+    // Sin escalas por volumen: se usa el precio de venta capturado en Inventario (Nuevo producto / Editar), si lo hay.
+    var pCat = productosIndex[clave];
+    var precioCat = pCat ? (parseFloat(pCat.precio) || 0) : 0;
+    if(precioCat > 0) return { precioUnitario: precioCat, escalaAplicada: { desde: 1, hasta: 9999, precio: precioCat }, descuentoCanal: 0, deLista: true };
+    return null;
+  }
   var cant = parseFloat(cantidad) || 0;
   var escala = producto.escalas.find(function(e){ return cant >= e.desde && cant <= e.hasta; }) || producto.escalas[0];
   var precioUnitario = escala.precio;
@@ -2270,10 +2278,15 @@ const PAGO_LABELS = {
   tpv: '💳 Tarjeta',
   credito: '📝 Crédito',
   debito: '💳 Débito',
-  mixto: '🔀 Pago mixto'
+  mixto: '🔀 Pago mixto',
+  nota_credito: '🧾 Nota de crédito'
 };
 function labelMetodoPago(codigo) {
   return PAGO_LABELS[codigo] || (codigo || '—');
+}
+// En la nota impresa el código crudo (efectivo, tpv...) se imprime tal cual; la nota de crédito va con nombre legible
+function etiquetaPagoNota(codigo) {
+  return codigo === 'nota_credito' ? 'Nota de crédito' : codigo;
 }
 var pedidosCache = [];
 var filtroPedFecha = 'hoy';
@@ -2291,18 +2304,32 @@ const POLITICAS_ENTREGA =
   '• El costo de flete se confirma antes de surtir\n'+
   '• Cancelaciones sin cargo hasta 2 hrs antes de la entrega';
 
-// Genera mensaje de cotización con políticas para WhatsApp
+// Cotización "rápida": es el mensaje de WhatsApp que se le manda al cliente. Formal y con precio unitario por renglón.
 function mensajeCotizacionWA(cot) {
-  var productos = (cot.productos || [])
-    .map(function(p){ return '• '+p.cant+' '+p.desc; }).join('\n');
+  var lineas = (cot.productos || []).map(function(p){
+    var cant = parseFloat(p.cant) || 0;
+    var precio = parseFloat(p.precio) || 0;
+    var imp = (p.imp !== undefined && p.imp !== null) ? (parseFloat(p.imp) || 0) : cant * precio;
+    return '• ' + p.cant + ' × ' + p.desc + '\n    ' + fmtMoney(precio) + ' c/u  →  ' + fmtMoney(imp);
+  }).join('\n');
+  var sub = (cot.subtotal !== undefined && cot.subtotal !== null) ? (parseFloat(cot.subtotal) || 0) : (parseFloat(cot.total) || 0);
+  var descPct = parseFloat(cot.descuento) || 0;
+  var totales = '';
+  if(descPct > 0) {
+    totales += 'Subtotal: ' + fmtMoney(sub) + '\n' +
+      'Descuento (' + descPct + '%): -' + fmtMoney(sub * descPct / 100) + '\n';
+  }
+  totales += '💰 *TOTAL: ' + fmtMoney(parseFloat(cot.total) || 0) + '*';
+  var nombre = (cot.cliente && cot.cliente !== 'Público General') ? cot.cliente : '';
 
-  return '📋 *COTIZACIÓN — MATERIALES TRONCOSO*\n'+
-    'Folio: COT-'+cot.folio+'\n\n'+
-    '📦 *Productos:*\n'+productos+'\n\n'+
-    '💰 *Total: '+fmtMoney(cot.total)+'*\n\n'+
-    'Para confirmar su pedido responda *SÍ*.\n'+
-    '\n'+POLITICAS_ENTREGA+'\n\n'+
-    '📞 5555906802 / 5591800148\n'+
+  return '📋 *COTIZACIÓN — MATERIALES TRONCOSO*\n' +
+    'Folio: COT-' + String(cot.folio).padStart(3,'0') + (cot.fecha ? '  ·  ' + cot.fecha : '') + '\n\n' +
+    'Estimado(a) ' + (nombre ? '*' + nombre + '*' : 'cliente') + ', con gusto le enviamos la cotización solicitada:\n\n' +
+    '📦 *Detalle:*\n' + lineas + '\n\n' +
+    totales + '\n\n' +
+    'Para confirmar su pedido responda *SÍ*.\n' +
+    '\n' + POLITICAS_ENTREGA + '\n\n' +
+    '📞 5555906802 / 5591800148\n' +
     'pedidostroncoso@gmail.com';
 }
 
@@ -2452,33 +2479,44 @@ function enviarEncuestaPostEntrega(pedido) {
   }
 }
 
-// Muestra botón para enviar cotización por WhatsApp con políticas
+// Después de guardar una cotización: botón para mandarla por WhatsApp (la rápida; solo JMG con teléfono)
+// y botón para la cotización formal (imprimir / PDF; siempre disponible)
 function mostrarBtnEnviarCotizacionWA(cot) {
   var existente = document.getElementById('btn-whatsapp-cot-container');
   if(existente) existente.remove();
 
   var container = document.createElement('div');
   container.id = 'btn-whatsapp-cot-container';
-  container.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:9997;';
+  container.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:9997;display:flex;flex-direction:column;gap:8px;align-items:flex-end;';
 
-  var btn = document.createElement('button');
-  btn.textContent = '📱 Enviar cotización por WhatsApp';
-  btn.style.cssText = 'background:var(--naranja);color:white;border:none;padding:14px 20px;'+
-    'border-radius:10px;font-family:Barlow,sans-serif;font-size:13px;font-weight:700;'+
-    'cursor:pointer;box-shadow:0 8px 24px rgba(232,80,10,0.3);transition:all 0.2s;';
+  if(cot.clienteTel && cot.rs === 'JMG') {
+    var btn = document.createElement('button');
+    btn.textContent = '📱 Enviar cotización por WhatsApp';
+    btn.style.cssText = 'background:var(--naranja);color:white;border:none;padding:14px 20px;'+
+      'border-radius:10px;font-family:Barlow,sans-serif;font-size:13px;font-weight:700;'+
+      'cursor:pointer;box-shadow:0 8px 24px rgba(232,80,10,0.3);transition:all 0.2s;';
 
-  btn.onmouseover = function() { btn.style.transform = 'scale(1.05)'; };
-  btn.onmouseout = function() { btn.style.transform = 'scale(1)'; };
+    btn.onmouseover = function() { btn.style.transform = 'scale(1.05)'; };
+    btn.onmouseout = function() { btn.style.transform = 'scale(1)'; };
 
-  btn.onclick = function() {
-    var msg = mensajeCotizacionWA(cot);
-    var url = 'https://wa.me/'+cot.clienteTel.replace(/\D/g,'')+
-      '?text='+encodeURIComponent(msg);
-    window.open(url);
-    container.remove();
-  };
+    btn.onclick = function() {
+      var msg = mensajeCotizacionWA(cot);
+      var tel = String(cot.clienteTel).replace(/\D/g,'');
+      var num = tel.indexOf('52') === 0 ? tel : '52' + tel;
+      window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(msg));
+      container.remove();
+    };
+    container.appendChild(btn);
+  }
 
-  container.appendChild(btn);
+  var btnFormal = document.createElement('button');
+  btnFormal.textContent = '📄 Cotización formal (imprimir / PDF)';
+  btnFormal.style.cssText = 'background:#1A1A1A;color:white;border:none;padding:12px 18px;'+
+    'border-radius:10px;font-family:Barlow,sans-serif;font-size:12px;font-weight:700;'+
+    'cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,0.25);';
+  btnFormal.onclick = function() { imprimirCotizacionFormal(cot); };
+  container.appendChild(btnFormal);
+
   document.body.appendChild(container);
 
   // Auto-remover en 30 segundos
@@ -3203,6 +3241,7 @@ function renderInventarioLista() {
       '<div style="text-align:right;flex-shrink:0;">' +
       '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:18px;">' + ex + '</div>' +
       '<div style="font-size:10px;color:var(--suave);">min ' + (p.min||0) + ' · max ' + (p.max||0) + '</div>' +
+      (p.precio > 0 ? '<div style="font-size:11px;font-weight:700;color:#1D7A4F;">💲 ' + fmtMoney(p.precio) + '</div>' : '') +
       (puedeAjustar ? '<button class="btn btn-gris" style="font-size:10px;padding:4px 8px;margin-top:4px;" onclick="abrirAjusteExistencia(\'' + p.clave + '\')">✏️ Ajustar</button>' : '') +
       (esSuper ? ' <button class="btn btn-gris" style="font-size:10px;padding:4px 8px;margin-top:4px;" onclick="abrirEditarProducto(\'' + p.clave + '\')">⚙️ Editar</button>' : '') +
       (puedeBorrar ? ' <button class="btn btn-gris" style="font-size:10px;padding:4px 8px;margin-top:4px;" onclick="cambiarActivoProducto(\'' + p.clave + '\',' + (inactivo ? 'true' : 'false') + ')">' + (inactivo ? '♻️ Reactivar' : '🗑 Desactivar') + '</button>' : '') +
@@ -3373,6 +3412,7 @@ function abrirEditarProducto(clave) {
         '<div class="field"><label>Ubicación</label><input type="text" id="ep-ubicacion" value="' + (p.ubicacion||'').replace(/"/g,'&quot;') + '"></div>' +
         '<div class="field"><label>Mínimo</label><input type="number" id="ep-min" value="' + (p.min||0) + '" step="0.01"></div>' +
         '<div class="field"><label>Máximo</label><input type="number" id="ep-max" value="' + (p.max||0) + '" step="0.01"></div>' +
+        '<div class="field" style="grid-column:1/-1;"><label>💲 Precio de venta ($) — se llena solo al cotizar / vender este producto</label><input type="number" id="ep-precio" value="' + (p.precio||0) + '" step="0.01" min="0"></div>' +
         '<div class="field"><label>Tipo</label><select id="ep-tipo">' +
           '<option value="stock"' + (p.tipo==='stock'?' selected':'') + '>stock</option>' +
           '<option value="servicio"' + (p.tipo==='servicio'?' selected':'') + '>servicio</option>' +
@@ -3408,6 +3448,7 @@ function guardarEdicionProducto(clave) {
     ubicacion: document.getElementById('ep-ubicacion').value.trim(),
     min: parseFloat(document.getElementById('ep-min').value) || 0,
     max: parseFloat(document.getElementById('ep-max').value) || 0,
+    precio: Math.max(0, parseFloat(document.getElementById('ep-precio').value) || 0),
     tipo: document.getElementById('ep-tipo').value,
     insumoClave: document.getElementById('ep-insumoclave').value.trim() || null,
     insumoCant: parseFloat(document.getElementById('ep-insumocant').value) || 0,
@@ -3632,6 +3673,7 @@ function abrirNuevoProducto() {
         '<div class="field"><label>Ubicación</label><input type="text" id="np-ubicacion" value=""></div>' +
         '<div class="field"><label>Mínimo</label><input type="number" id="np-min" value="0" step="0.01"></div>' +
         '<div class="field"><label>Máximo</label><input type="number" id="np-max" value="0" step="0.01"></div>' +
+        '<div class="field" style="grid-column:1/-1;"><label>💲 Precio de venta ($) — se llena solo al cotizar / vender este producto</label><input type="number" id="np-precio" value="0" step="0.01" min="0"></div>' +
       '</div>' +
       '<div style="display:flex;gap:8px;margin-top:10px;">' +
         '<button class="btn btn-naranja" style="flex:1;" onclick="guardarNuevoProducto()">Crear producto</button>' +
@@ -3674,6 +3716,7 @@ function guardarNuevoProducto() {
   var ubicacion = document.getElementById('np-ubicacion').value.trim();
   var min = parseFloat(document.getElementById('np-min').value) || 0;
   var max = parseFloat(document.getElementById('np-max').value) || 0;
+  var precio = Math.max(0, parseFloat(document.getElementById('np-precio').value) || 0);
 
   if(esTruper) {
     if(!puedeAgregarProductoTruper()) { showToast('⚠️ Sin permisos para Truper'); return; }
@@ -3685,7 +3728,7 @@ function guardarNuevoProducto() {
       if(doc.exists) { showToast('⚠️ Esa clave ya existe en la nube'); return; }
       var producto = {
         clave: claveTruper, descripcion: descripcion, serie: 'TRUPER', familia: 'GRUPO TRUPER',
-        marca: marca, ubicacion: ubicacion, min: min, max: max, existencia: 0,
+        marca: marca, ubicacion: ubicacion, min: min, max: max, precio: precio, existencia: 0,
         tipo: 'stock', insumoClave: null, insumoCant: 0, activo: true
       };
       db.collection('productos').doc(claveTruper).set(producto).then(function(){
@@ -3716,7 +3759,7 @@ function guardarNuevoProducto() {
       }
       var producto = {
         clave: claveIntento, descripcion: descripcion, serie: serie, familia: familia,
-        marca: marca, ubicacion: ubicacion, min: min, max: max, existencia: 0,
+        marca: marca, ubicacion: ubicacion, min: min, max: max, precio: precio, existencia: 0,
         tipo: tipo, insumoClave: null, insumoCant: 0, activo: true
       };
       db.collection('productos').doc(claveIntento).set(producto).then(function(){
@@ -4670,7 +4713,7 @@ function agregarProducto() {
     '<button type="button" class="btn btn-gris" style="padding:6px 8px;font-size:11px;" onclick="abrirBuscadorProducto(' + idx + ',\'p\')" title="Buscar en catálogo">🔍</button>' +
     '</div><div id="p-stock-' + idx + '"></div><div id="p-sugerencia-' + idx + '" style="font-size:10px;margin-top:3px;"></div></td>' +
     '<td><input type="number" value="1" min="0" step="0.01" style="width:65px;" id="p-cant-' + idx + '" oninput="recalcular();actualizarPrecioSugerido(' + idx + ')"></td>' +
-    '<td><input type="number" value="0" min="0" step="0.01" style="width:85px;" id="p-precio-' + idx + '" oninput="recalcular()"></td>' +
+    '<td><input type="number" value="0" min="0" step="0.01" style="width:85px;" id="p-precio-' + idx + '" oninput="this.removeAttribute(\'data-auto\');recalcular()"></td>' +
     '<td style="font-weight:700;font-size:12px;" id="p-imp-' + idx + '">$0.00</td>' +
     '<td><button class="btn-del" onclick="eliminarProd(' + idx + ')">✕</button></td>';
   tbody.appendChild(tr);
@@ -4754,11 +4797,17 @@ function aplicarSugerenciaVolumen(idx, resultado, canal, puedeEditar) {
   var precioInput = document.getElementById('p-precio-' + idx);
   if(!sugerenciaDiv || !precioInput) return;
   if(!resultado) { sugerenciaDiv.innerHTML = ''; precioInput.readOnly = false; return; }
-  precioInput.value = resultado.precioUnitario.toFixed(2);
+  // El precio de lista solo se sugiere: si ya hay uno tecleado a mano no se pisa (el de volumen sí se aplica como siempre)
+  var respetarTecleado = resultado.deLista && parseFloat(precioInput.value) > 0 && precioInput.getAttribute('data-auto') !== '1';
+  if(!respetarTecleado) {
+    precioInput.value = resultado.precioUnitario.toFixed(2);
+    if(resultado.deLista) precioInput.setAttribute('data-auto', '1'); else precioInput.removeAttribute('data-auto');
+  }
   precioInput.readOnly = !puedeEditar;
   var txt = '';
+  if(resultado.deLista) txt += '📋 Precio de lista: $' + resultado.precioUnitario.toFixed(2) + '. ';
   if(resultado.escalaAplicada.desde >= 20) txt += '✅ Precio mayoreo aplicado: $' + resultado.escalaAplicada.precio.toFixed(2) + ' por costal. ';
-  if(canal === 'reventa') txt += '🏷️ Canal reventa: -10%.';
+  if(canal === 'reventa' && resultado.descuentoCanal > 0) txt += '🏷️ Canal reventa: -10%.';
   sugerenciaDiv.innerHTML = txt ? '<span style="color:var(--naranja);font-weight:700;">' + txt + '</span>' : '';
   recalcular();
 }
@@ -4823,6 +4872,21 @@ function recalcular() {
 function actualizarCambioEfectivoCot() {
   var total = parseFloat((document.getElementById('cot-total').textContent||'0').replace(/[^0-9.]/g,'')) || 0;
   actualizarCambioEfectivo(total, 'cot-efectivo-recibido', 'cot-cambio-info');
+}
+// Cotización con forma de pago "Nota de crédito": consulta si el cliente tiene saldo a favor.
+// Si no hay cliente registrado o no tiene saldo, avisa y regresa a Efectivo.
+function verificarNotaCreditoCot() {
+  var sel = document.getElementById('cot-pago');
+  if(!sel || sel.value !== 'nota_credito') return;
+  var volver = function(msg) { showToast(msg); sel.value = 'efectivo'; actualizarComisionCot(); };
+  var cli = clienteCotizacion;
+  if(!cli || !cli.id) { volver('⚠️ Elige un cliente registrado para ver si tiene nota de crédito'); return; }
+  if(!db) { volver('⚠️ Sin conexión: no se puede consultar el saldo a favor'); return; }
+  db.collection('saldos_favor').doc(cli.id).get().then(function(doc){
+    var saldo = doc.exists ? redondearCentavos(doc.data().saldo || 0) : 0;
+    if(!(saldo > 0)) { volver('🧾 ' + cli.nombre + ' no tiene saldo a favor (nota de crédito)'); return; }
+    showToast('🧾 ' + cli.nombre + ' tiene ' + fmtMoney(saldo) + ' de saldo a favor');
+  }).catch(function(e){ console.log('Error consultando saldo a favor:', e); volver('⚠️ No se pudo consultar el saldo a favor'); });
 }
 function actualizarComisionCot() {
   var pago = document.getElementById('cot-pago').value;
@@ -4897,10 +4961,8 @@ function guardarCotizacion() {
       folioActual++;
       showToast('✅ Cotización COT-' + String(cot.folio).padStart(3,'0') + ' guardada en la nube');
 
-      // Mostrar botón de WhatsApp si hay teléfono y es JMG
-      if(cot.clienteTel && cot.rs === 'JMG') {
-        mostrarBtnEnviarCotizacionWA(cot);
-      }
+      // Botones de envío: WhatsApp (solo JMG con teléfono) y cotización formal (siempre)
+      mostrarBtnEnviarCotizacionWA(cot);
     }).catch(function(e){
       console.log('Error guardando:', e);
       cotizaciones.unshift(cot);
@@ -4997,6 +5059,7 @@ function renderSeguimiento() {
         ${c.clienteTel ? `<button class="btn btn-verde" onclick="waFollow('${c.clienteTel}','${c.cliente}','${c.folio}')" style="font-size:10px;padding:5px 10px;">📱 WhatsApp</button>` : ''}
         ${botonCotizacionCompletaWA(c)}
         ${poBotonLinkPago(c)}
+        ${botonCotizacionFormal(c)}
         <button class="btn btn-gris" onclick="cambiarStatus('${c._docId||c.folio}','contactado')" style="font-size:10px;padding:5px 10px;">✅ Contactado</button>
         <button class="btn btn-naranja" onclick="cambiarStatus('${c._docId||c.folio}','cerrado')" style="font-size:10px;padding:5px 10px;">🎯 Cerrado</button>
         <button class="btn btn-gris" onclick="cambiarStatus('${c._docId||c.folio}','perdido')" style="font-size:10px;padding:5px 10px;background:#FEE2E2;color:#DC2626;">❌ Perdido</button>
@@ -5014,6 +5077,85 @@ function waFollow(tel, nombre, folio) {
 function botonCotizacionCompletaWA(c) {
   if(c.rs !== 'JMG' || !c.clienteTel) return '';
   return '<button class="btn btn-naranja" onclick="reenviarCotizacionCompletaWA(\'' + (c._docId||c.folio) + '\')" style="font-size:10px;padding:5px 10px;">📋 Cotización completa</button>';
+}
+// ════ COTIZACIÓN FORMAL — documento para imprimir / guardar como PDF (precio unitario, políticas y firma) ════
+// La cotización "rápida" es el mensaje de WhatsApp (mensajeCotizacionWA); esta es la versión formal.
+function escHtmlCot(s) {
+  return String(s === undefined || s === null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function imprimirCotizacionFormal(cot) {
+  if(!cot) return;
+  var rsCod = cot.rs || 'JMG';
+  var cfg = getConfigImpresion('nv_' + rsCod.toLowerCase());
+  var rs = RAZONES[rsCod] || RAZONES.JMG;
+  var folio = 'COT-' + String(cot.folio).padStart(3,'0');
+  var filas = (cot.productos || []).map(function(p){
+    var cant = parseFloat(p.cant) || 0;
+    var precio = parseFloat(p.precio) || 0;
+    var imp = (p.imp !== undefined && p.imp !== null) ? (parseFloat(p.imp) || 0) : cant * precio;
+    return '<tr><td class="c">' + escHtmlCot(p.cant) + '</td><td>' + escHtmlCot(p.desc) + '</td><td class="r">' + fmtMoney(precio) + '</td><td class="r">' + fmtMoney(imp) + '</td></tr>';
+  }).join('');
+  var sub = (cot.subtotal !== undefined && cot.subtotal !== null) ? (parseFloat(cot.subtotal) || 0) : (parseFloat(cot.total) || 0);
+  var descPct = parseFloat(cot.descuento) || 0;
+  var filasTotales =
+    (descPct > 0
+      ? '<tr><td>Subtotal</td><td class="r">' + fmtMoney(sub) + '</td></tr>' +
+        '<tr><td>Descuento (' + descPct + '%)</td><td class="r">-' + fmtMoney(sub * descPct / 100) + '</td></tr>'
+      : '') +
+    '<tr class="tot"><td>TOTAL</td><td class="r">' + fmtMoney(parseFloat(cot.total) || 0) + '</td></tr>';
+  var politicas = POLITICAS_ENTREGA.split('\n').slice(1).map(function(l){
+    return '<li>' + escHtmlCot(l.replace(/^•\s*/, '')) + '</li>';
+  }).join('');
+  var tels = cfg.tel1 ? (cfg.tel1 + (cfg.tel2 ? ' / ' + cfg.tel2 : '')) : '';
+  var w = window.open('', '_blank');
+  if(!w) { showToast('⚠️ El navegador bloqueó la ventana. Permite las ventanas emergentes.'); return; }
+  w.document.write(
+    '<!doctype html><html><head><meta charset="utf-8"><title>' + folio + ' — Cotización</title><style>' +
+    '@page{size:letter;margin:14mm;}*{box-sizing:border-box;}' +
+    'body{margin:0;font-family:Arial,Helvetica,sans-serif;font-size:11pt;color:#1A1A1A;}' +
+    '.head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #E8500A;padding-bottom:8px;margin-bottom:12px;}' +
+    '.marca{font-family:Impact,\'Arial Narrow\',sans-serif;font-size:22pt;letter-spacing:1px;}.marca span{color:#E8500A;}' +
+    '.sub{font-size:8.5pt;color:#555;line-height:1.4;margin-top:4px;}' +
+    '.doc{text-align:right;}.doc .t{font-family:Impact,\'Arial Narrow\',sans-serif;font-size:20pt;letter-spacing:1px;}' +
+    '.doc .f{font-size:11pt;font-weight:700;color:#E8500A;}.doc .d{font-size:9pt;color:#555;}' +
+    '.cli{display:flex;gap:16px;background:#F5F2EE;border-radius:6px;padding:8px 10px;margin-bottom:12px;font-size:10pt;}' +
+    '.cli div{flex:1;}.cli b{display:block;font-size:7.5pt;text-transform:uppercase;color:#777;letter-spacing:.5px;}' +
+    'table.det{width:100%;border-collapse:collapse;margin-bottom:10px;}' +
+    'table.det th{background:#1A1A1A;color:#fff;font-size:8.5pt;text-transform:uppercase;padding:6px 8px;text-align:left;}' +
+    'table.det td{padding:6px 8px;border-bottom:1px solid #E5E0DA;font-size:10pt;}' +
+    '.r{text-align:right;}.c{text-align:center;}th.r{text-align:right;}th.c{text-align:center;}' +
+    'table.tots{margin-left:auto;min-width:230px;border-collapse:collapse;margin-bottom:14px;}' +
+    'table.tots td{padding:4px 8px;font-size:10pt;}table.tots tr.tot td{font-size:13pt;font-weight:700;border-top:2px solid #1A1A1A;}' +
+    '.notas{font-size:9.5pt;margin-bottom:12px;}' +
+    '.pol{font-size:8.5pt;color:#444;border-top:1px solid #D8D0C8;padding-top:8px;}.pol b{font-size:9pt;}.pol ul{margin:4px 0 0 16px;padding:0;}' +
+    '.firma{display:flex;justify-content:space-between;margin-top:34px;font-size:9pt;}' +
+    '.firma div{width:46%;border-top:1px solid #777;text-align:center;padding-top:4px;color:#555;}' +
+    '</style></head><body>' +
+    '<div class="head"><div>' +
+      (cfg.logoBase64 ? '<img src="' + cfg.logoBase64 + '" style="max-height:48px;max-width:170px;display:block;margin-bottom:4px;">' : '') +
+      '<div class="marca">' + escHtmlCot(cfg.nombreComercial || 'MATERIALES TRONCOSO') + '</div>' +
+      '<div class="sub">' + escHtmlCot(rs.nombre) + ' · RFC ' + escHtmlCot(rs.rfc) + '<br>' + escHtmlCot(cfg.direccion || '') +
+      (tels ? '<br>Tel: ' + escHtmlCot(tels) : '') + (cfg.email ? ' · ' + escHtmlCot(cfg.email) : '') + '</div>' +
+    '</div><div class="doc"><div class="t">COTIZACIÓN</div><div class="f">' + folio + '</div><div class="d">' + escHtmlCot(cot.fecha || '') + '</div></div></div>' +
+    '<div class="cli"><div><b>Cliente</b>' + escHtmlCot(cot.cliente || 'Público General') + '</div>' +
+      '<div><b>Teléfono</b>' + escHtmlCot(cot.clienteTel || '—') + '</div>' +
+      '<div><b>Dirección de entrega</b>' + escHtmlCot(cot.clienteDom || '—') + '</div></div>' +
+    '<table class="det"><thead><tr><th class="c" style="width:60px;">Cant.</th><th>Descripción</th><th class="r" style="width:95px;">Precio unitario</th><th class="r" style="width:95px;">Importe</th></tr></thead><tbody>' + filas + '</tbody></table>' +
+    '<table class="tots"><tbody>' + filasTotales + '</tbody></table>' +
+    (cot.notas ? '<div class="notas"><b>Observaciones:</b> ' + escHtmlCot(cot.notas) + '</div>' : '') +
+    '<div class="pol"><b>Condiciones</b><ul>' + politicas + '</ul></div>' +
+    '<div class="firma"><div>Aceptada por (nombre y firma)</div><div>' + escHtmlCot(cfg.nombreComercial || 'Materiales Troncoso') + '</div></div>' +
+    '</body></html>');
+  w.document.close();
+  w.focus();
+  setTimeout(function(){ w.print(); }, 500);
+}
+function botonCotizacionFormal(c) {
+  return '<button class="btn btn-gris" onclick="imprimirCotizacionFormalDesdeSeg(\'' + (c._docId||c.folio) + '\')" style="font-size:10px;padding:5px 10px;">📄 Formal</button>';
+}
+function imprimirCotizacionFormalDesdeSeg(docId) {
+  var cot = cotizaciones.find(function(c){ return (c._docId||c.folio) == docId; });
+  if(cot) imprimirCotizacionFormal(cot);
 }
 function reenviarCotizacionCompletaWA(docId) {
   var cot = cotizaciones.find(function(c){ return (c._docId||c.folio) == docId; });
@@ -5085,10 +5227,11 @@ function mostrarModalPedido(cot, docId) {
         <div>
           <label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:#6B6560;margin-bottom:4px;">Forma de pago</label>
           <select id="mp-pago" onchange="actualizarAnticipoPorFormaPago(${cot.total||0})" style="width:100%;border:1.5px solid #D8D0C8;border-radius:8px;padding:9px 11px;font-family:'Barlow',sans-serif;font-size:13px;">
-            <option value="${cot.pago||'efectivo'}">${cot.pago === 'credito' ? 'Crédito' : (cot.pago||'efectivo')}</option>
+            <option value="${cot.pago||'efectivo'}">${cot.pago === 'credito' ? 'Crédito' : (cot.pago === 'nota_credito' ? 'Nota de crédito' : (cot.pago||'efectivo'))}</option>
             <option value="efectivo">Efectivo</option>
             <option value="transferencia">Transferencia</option>
             <option value="tpv">TPV / Tarjeta</option>
+            <option value="nota_credito">🧾 Nota de crédito (saldo a favor)</option>
             ${cot.pago !== 'credito' ? '<option value="credito">Crédito</option>' : ''}
             <option value="mixto">🔀 Pago mixto (2 métodos)</option>
             <option value="stripe">💳 Stripe (pagado en línea)</option>
@@ -5173,6 +5316,8 @@ function mostrarModalPedido(cot, docId) {
   actualizarCambioEfectivo(cot.total || 0, 'mp-efectivo-recibido', 'mp-cambio-info');
   actualizarPagoMixto(cot.total || 0);
   mostrarBannerSaldoFavorModal(cot.clienteId, cot.cliente, cot.total || 0);
+  mpPagoPrevio = (cot.pago && cot.pago !== 'nota_credito') ? cot.pago : 'efectivo';
+  if(cot.pago === 'nota_credito') actualizarAnticipoPorFormaPago(cot.total || 0);   // la cotización ya traía "Nota de crédito": revisa el saldo
 }
 
 // ════ SALDO A FAVOR — aviso y aplicación en Confirmar Venta ════
@@ -5182,7 +5327,7 @@ function mostrarBannerSaldoFavorModal(clienteId, cliente, total) {
   db.collection('saldos_favor').doc(clienteId).get().then(function(doc){
     if(!cotModalPedidoActual || cotModalPedidoActual.clienteId !== clienteId) return;
     var saldo = doc.exists ? (doc.data().saldo || 0) : 0;
-    if(saldo > 0) renderBannerSaldoFavorModal(clienteId, cliente, saldo, total);
+    if(saldo > 0 && !window._saldoFavorAplicado) renderBannerSaldoFavorModal(clienteId, cliente, saldo, total);
   }).catch(function(e){ console.log('Error cargando saldo a favor:', e); });
 }
 function renderBannerSaldoFavorModal(clienteId, cliente, saldoDisponible, total) {
@@ -5215,11 +5360,60 @@ function quitarSaldoFavorModal(clienteId, cliente, saldoDisponible) {
   var total = cotModalPedidoActual ? (cotModalPedidoActual.total || 0) : 0;
   document.getElementById('mp-anticipo').value = total;
   actualizarSaldoPedidoModal(total);
+  // Sin saldo aplicado ya no puede quedar "Nota de crédito" como forma de pago
+  var selQuitar = document.getElementById('mp-pago');
+  if(selQuitar && selQuitar.value === 'nota_credito') { selQuitar.value = mpPagoPrevio; actualizarAnticipoPorFormaPago(total); }
   renderBannerSaldoFavorModal(clienteId, cliente, saldoDisponible, total);
+}
+
+// Forma de pago "Nota de crédito" en Confirmar venta: consulta el saldo a favor del cliente y lo aplica.
+// Si cubre toda la venta, la nota queda pagada con nota de crédito; si no alcanza, se aplica lo que hay y
+// el resto se paga ahora con el método que estaba elegido (no se manda a crédito).
+function usarNotaCreditoComoPagoModal(total) {
+  var sel = document.getElementById('mp-pago');
+  if(!sel) return;
+  var cot = cotModalPedidoActual;
+  var volver = function(msg) {
+    if(msg) showToast(msg);
+    sel.value = mpPagoPrevio;
+    actualizarAnticipoPorFormaPago(total);
+  };
+  if(!cot || !cot.clienteId) { volver('⚠️ Para pagar con nota de crédito el cliente debe estar registrado'); return; }
+  if(!db) { volver('⚠️ Sin conexión: no se puede consultar el saldo a favor'); return; }
+  db.collection('saldos_favor').doc(cot.clienteId).get().then(function(doc){
+    if(!cotModalPedidoActual || cotModalPedidoActual.clienteId !== cot.clienteId) return;
+    var saldo = doc.exists ? redondearCentavos(doc.data().saldo || 0) : 0;
+    if(!(saldo > 0)) { volver('🧾 ' + (cot.cliente || 'Este cliente') + ' no tiene saldo a favor (nota de crédito)'); return; }
+    aplicarSaldoFavorModal(cot.clienteId, cot.cliente || '', saldo);
+    if(saldo >= total - 0.004) {
+      sel.value = 'nota_credito';
+      refrescarWrapsPagoModal(0);
+      showToast('🧾 La nota de crédito cubre toda la venta (' + fmtMoney(total) + ')');
+    } else {
+      var resto = redondearCentavos(total - saldo);
+      sel.value = (mpPagoPrevio === 'credito' || mpPagoPrevio === 'mixto') ? 'efectivo' : mpPagoPrevio;
+      mpPagoPrevio = sel.value;
+      refrescarWrapsPagoModal(resto);
+      document.getElementById('mp-anticipo').value = total;   // el resto se cobra ahora con el método elegido
+      actualizarSaldoPedidoModal(total);
+      showToast('🧾 Saldo a favor aplicado: ' + fmtMoney(saldo) + ' · falta cobrar ' + fmtMoney(resto) + ' (' + sel.options[sel.selectedIndex].text + ')');
+    }
+  }).catch(function(e){ console.log('Error consultando saldo a favor:', e); volver('⚠️ No se pudo consultar el saldo a favor'); });
+}
+function refrescarWrapsPagoModal(totalACobrar) {
+  var pago = document.getElementById('mp-pago').value;
+  var anticipoWrap = document.getElementById('mp-anticipo-wrap');
+  toggleVisiblePorTransferencia('mp-pago', 'mp-btn-compartir-pago');
+  toggleWrapPorMetodo('mp-pago', 'mp-efectivo-wrap', 'efectivo');
+  toggleWrapPorMetodo('mp-pago', 'mp-mixto-wrap', 'mixto');
+  if(anticipoWrap) anticipoWrap.style.display = (pago === 'mixto') ? 'none' : '';
+  actualizarCambioEfectivo(totalACobrar, 'mp-efectivo-recibido', 'mp-cambio-info');
 }
 
 function actualizarAnticipoPorFormaPago(total) {
   var pago = document.getElementById('mp-pago').value;
+  if(pago === 'nota_credito') { usarNotaCreditoComoPagoModal(total); return; }
+  mpPagoPrevio = pago;
   var anticipoEl = document.getElementById('mp-anticipo');
   var anticipoWrap = document.getElementById('mp-anticipo-wrap');
   var saldoFavorMonto = (window._saldoFavorAplicado && cotModalPedidoActual && window._saldoFavorAplicado.clienteId === cotModalPedidoActual.clienteId) ? window._saldoFavorAplicado.monto : 0;
@@ -5300,6 +5494,7 @@ function actualizarSaldoPedidoModal(total) {
 
 var creandoPedido = false;
 var cotModalPedidoActual = null;
+var mpPagoPrevio = 'efectivo';   // forma de pago elegida antes de probar "Nota de crédito" (a ella se regresa si no hay saldo)
 
 function compartirDatosPagoNV() {
   if(!cotModalPedidoActual) return;
@@ -5420,6 +5615,11 @@ function confirmarCierrePedido(docId) {
   const campoTelefono = document.getElementById('mp-telefono');
   const telefonoNota = (campoTelefono ? campoTelefono.value : (cot.clienteTel || '')).trim();
   const saldoFavorMontoAplicado = (window._saldoFavorAplicado && window._saldoFavorAplicado.clienteId === cot.clienteId) ? window._saldoFavorAplicado.monto : 0;
+  if(pago === 'nota_credito' && redondearCentavos((cot.total || 0) - saldoFavorMontoAplicado) > 0) {
+    creandoPedido = false;
+    showToast('⚠️ La nota de crédito no cubre toda la venta: espera a que se aplique el saldo o elige otra forma de pago');
+    return;
+  }
 
   // Pago mixto: hasta 2 métodos (efectivo/transferencia/tarjeta), cada uno
   // con su propio monto y, si es tarjeta, su terminal. El resto de la lógica
@@ -7252,7 +7452,7 @@ function buscarProductoModal(idx, prefijo) {
     var existTxt = p.tipo === 'servicio' ? '—' : (p.existencia||0);
     return '<div class="cli-item" onmousedown="seleccionarProductoModal(\'' + p.clave + '\',' + idx + ',\'' + prefijo + '\')">' +
       '<div class="cli-nombre">' + p.clave + ' · ' + p.descripcion + badge + '</div>' +
-      '<div class="cli-tel">Existencia: ' + existTxt + ' · ' + p.familia + '</div></div>';
+      '<div class="cli-tel">Existencia: ' + existTxt + ' · ' + p.familia + (p.precio > 0 ? ' · Precio: ' + fmtMoney(p.precio) : '') + '</div></div>';
   }).join('');
 }
 
@@ -7275,7 +7475,15 @@ function seleccionarProductoModal(clave, idx, prefijo) {
   if(claveInput) claveInput.value = p.clave;
   if(prefijo === 'p') { recalcular(); actualizarPrecioSugerido(idx); actualizarStockEnVivo(p.clave, 'p-stock-' + idx); }
   else if(prefijo === 'nv') { recalcularNV(); actualizarPrecioSugeridoNV(idx); actualizarStockEnVivo(p.clave, 'nv-stock-' + idx); }
-  else recalcularNC();
+  else {
+    // Nota de crédito: renglón nuevo desde catálogo arranca con el precio de lista (si lo hay y no se tecleó otro)
+    var ncPrecioEl = document.getElementById(prefijo + '-precio-' + idx);
+    if(ncPrecioEl && !(parseFloat(ncPrecioEl.value) > 0)) {
+      var precioNC = getPrecioProducto(p.clave, 1, 'publico');
+      if(precioNC) ncPrecioEl.value = precioNC.precioUnitario.toFixed(2);
+    }
+    recalcularNC();
+  }
 }
 
 function actualizarStockEnVivo(clave, contenedorId) {
@@ -12671,7 +12879,7 @@ function agregarProductoNV() {
       '<input type="text" placeholder="Descripción..." style="flex:1;min-width:80px;border:1.5px solid var(--borde);border-radius:8px;padding:7px 9px;font-size:12px;" id="nv-desc-' + idx + '" oninput="document.getElementById(\'nv-clave-' + idx + '\').value=\'\';">' +
       '<button type="button" class="btn btn-gris" style="padding:6px 8px;font-size:11px;" onclick="abrirBuscadorProducto(' + idx + ',\'nv\')" title="Buscar en catálogo">🔍</button>' +
       '<input type="number" value="1" min="0" step="0.01" style="width:55px;border:1.5px solid var(--borde);border-radius:8px;padding:7px;font-size:12px;" id="nv-cant-' + idx + '" oninput="recalcularNV();actualizarPrecioSugeridoNV(' + idx + ')">' +
-      '<input type="number" value="0" min="0" step="0.01" style="width:75px;border:1.5px solid var(--borde);border-radius:8px;padding:7px;font-size:12px;" id="nv-precio-' + idx + '" oninput="recalcularNV()">' +
+      '<input type="number" value="0" min="0" step="0.01" style="width:75px;border:1.5px solid var(--borde);border-radius:8px;padding:7px;font-size:12px;" id="nv-precio-' + idx + '" oninput="this.removeAttribute(\'data-auto\');recalcularNV()">' +
       '<div style="width:70px;text-align:right;font-weight:700;font-size:12px;" id="nv-imp-' + idx + '">$0.00</div>' +
       '<button type="button" class="btn-del" onclick="eliminarProdNV(' + idx + ')">✕</button>' +
     '</div>' +
@@ -12776,11 +12984,17 @@ function aplicarSugerenciaVolumenNV(idx, resultado, canal, puedeEditar) {
   var precioInput = document.getElementById('nv-precio-' + idx);
   if(!sugerenciaDiv || !precioInput) return;
   if(!resultado) { sugerenciaDiv.innerHTML = ''; precioInput.readOnly = false; return; }
-  precioInput.value = resultado.precioUnitario.toFixed(2);
+  // El precio de lista solo se sugiere: si ya hay uno tecleado a mano no se pisa (el de volumen sí se aplica como siempre)
+  var respetarTecleado = resultado.deLista && parseFloat(precioInput.value) > 0 && precioInput.getAttribute('data-auto') !== '1';
+  if(!respetarTecleado) {
+    precioInput.value = resultado.precioUnitario.toFixed(2);
+    if(resultado.deLista) precioInput.setAttribute('data-auto', '1'); else precioInput.removeAttribute('data-auto');
+  }
   precioInput.readOnly = !puedeEditar;
   var txt = '';
+  if(resultado.deLista) txt += '📋 Precio de lista: $' + resultado.precioUnitario.toFixed(2) + '. ';
   if(resultado.escalaAplicada.desde >= 20) txt += '✅ Precio mayoreo aplicado: $' + resultado.escalaAplicada.precio.toFixed(2) + ' por costal. ';
-  if(canal === 'reventa') txt += '🏷️ Canal reventa: -10%.';
+  if(canal === 'reventa' && resultado.descuentoCanal > 0) txt += '🏷️ Canal reventa: -10%.';
   sugerenciaDiv.innerHTML = txt ? '<span style="color:var(--naranja);font-weight:700;">' + txt + '</span>' : '';
   recalcularNV();
 }
@@ -12967,8 +13181,10 @@ function tablaNotasVenta(list) {
 function filaNotaVenta(p) {
   var estado = normStatusPedido(p);
   var st = STATUS_PEDIDO[estado] || STATUS_PEDIDO.confirmado;
-  var cancelBtn = (estado !== 'cancelado' && estado !== 'entregado')
-    ? '<button class="btn btn-gris" onclick="event.stopPropagation();cancelarPedido(\''+p._docId+'\')" style="font-size:10px;padding:5px 10px;background:#FEE2E2;color:#DC2626;">❌ Cancelar</button>' : '';
+  // Una nota ya ENTREGADA solo la cancela Gerencia o Director (queda con motivo obligatorio y marcada como cancelada tras entrega)
+  var puedeCancelarEntregada = !!(currentUser && (currentUser.role === 'Gerencia' || currentUser.role === 'Director'));
+  var cancelBtn = (estado !== 'cancelado' && (estado !== 'entregado' || puedeCancelarEntregada))
+    ? '<button class="btn btn-gris" onclick="event.stopPropagation();cancelarPedido(\''+p._docId+'\')" style="font-size:10px;padding:5px 10px;background:#FEE2E2;color:#DC2626;">❌ Cancelar' + (estado === 'entregado' ? ' (entregada)' : '') + '</button>' : '';
   var ncBtn = puedeCrearNC()
     ? '<button class="btn btn-gris" onclick="event.stopPropagation();nvGenerarNC(\''+p._docId+'\')" style="font-size:10px;padding:5px 10px;">NC</button>' : '';
   return `
@@ -12977,7 +13193,7 @@ function filaNotaVenta(p) {
       <td style="padding:8px 10px;">${p.cliente||p.c||''}</td>
       <td style="padding:8px 10px;text-align:right;font-weight:700;">${fmtMoney(p.m||0)}</td>
       <td style="padding:8px 10px;">${labelMetodoPago(p.pago)}</td>
-      <td style="padding:8px 10px;"><span style="background:#${st.bg};color:#${st.color};border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;white-space:nowrap;">${st.label}</span></td>
+      <td style="padding:8px 10px;"><span style="background:#${st.bg};color:#${st.color};border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;white-space:nowrap;">${st.label}</span>${p.canceladaTrasEntrega ? '<div style="font-size:9px;color:#DC2626;font-weight:700;margin-top:2px;">ya estaba entregada</div>' : ''}</td>
       <td style="padding:8px 10px;white-space:nowrap;">
         ${ncBtn}
         ${cancelBtn}
@@ -13026,6 +13242,7 @@ function abrirDetalleNotaVenta(docId) {
       <div class="cot-meta" style="margin-top:8px;">${p.direccion||''}</div>
       <div class="cot-meta">${p.p||''}</div>
       <div class="cot-meta">${p.fecha||''} ${p.h||''} · Operador: ${p.operador||p.ch||'Sin asignar'}</div>
+      ${notaCancelacionHTML(p)}
       <div style="margin-top:14px;display:flex;gap:6px;flex-wrap:wrap;">
         ${nextBtn}
         ${waBtn}
@@ -13139,6 +13356,7 @@ var ticketsCache = [];
 var ticketProductos = [];
 var ticketClienteSel = null;
 var creandoTicket = false;
+var tkMetodoPrevio = 'efectivo';   // método elegido antes de probar "Nota de crédito" (a él se regresa si no hay saldo)
 
 function siguienteFolioTicket() {
   if(!db) return Promise.resolve('TK-' + String(Date.now()).slice(-4));
@@ -13158,6 +13376,7 @@ function abrirNuevoTicket() {
   if(!puedeHacerTicket()) { showToast('⚠️ Sin permisos'); return; }
   ticketProductos = [];
   ticketClienteSel = null;
+  tkMetodoPrevio = 'efectivo';
   window._saldoFavorAplicado = null;
   var existente = document.getElementById('modal-nuevo-ticket');
   if(existente) existente.remove();
@@ -13184,10 +13403,11 @@ function abrirNuevoTicket() {
       '</div>' +
       '<div class="field" style="margin-bottom:10px;">' +
         '<label>Método de pago</label>' +
-        '<select id="tk-nuevo-metodo" onchange="actualizarComisionTicket()">' +
+        '<select id="tk-nuevo-metodo" onchange="cambioMetodoTicket()">' +
           '<option value="efectivo">Efectivo</option>' +
           '<option value="debito">Tarjeta</option>' +
           '<option value="transferencia">Transferencia</option>' +
+          '<option value="nota_credito">🧾 Nota de crédito (saldo a favor)</option>' +
         '</select>' +
       '</div>' +
       '<div class="field" id="tk-nuevo-terminal-wrap" style="display:none;margin-bottom:10px;">' +
@@ -13249,6 +13469,9 @@ function elegirClienteTicket(id) {
     wrap.style.display = 'none';
   }
   window._saldoFavorAplicado = null;
+  var selMetodoTk = document.getElementById('tk-nuevo-metodo');
+  if(selMetodoTk && selMetodoTk.value === 'nota_credito') selMetodoTk.value = tkMetodoPrevio;   // otro cliente: el saldo aplicado ya no vale
+  actualizarTotalTicket();   // refresca "A cobrar" (ya no hay saldo aplicado) y la comisión
   mostrarBannerSaldoFavorTicket(c.id, c.nombre);
 }
 
@@ -13259,7 +13482,7 @@ function mostrarBannerSaldoFavorTicket(clienteId, cliente) {
   db.collection('saldos_favor').doc(clienteId).get().then(function(doc){
     if(!ticketClienteSel || ticketClienteSel.id !== clienteId) return;
     var saldo = doc.exists ? (doc.data().saldo || 0) : 0;
-    if(saldo > 0) renderBannerSaldoFavorTicket(clienteId, cliente, saldo);
+    if(saldo > 0 && !window._saldoFavorAplicado) renderBannerSaldoFavorTicket(clienteId, cliente, saldo);
   }).catch(function(e){ console.log('Error cargando saldo a favor:', e); });
 }
 function renderBannerSaldoFavorTicket(clienteId, cliente, saldoDisponible) {
@@ -13288,8 +13511,49 @@ function aplicarSaldoFavorTicket(clienteId, cliente, saldoDisponible) {
 }
 function quitarSaldoFavorTicket(clienteId, cliente, saldoDisponible) {
   window._saldoFavorAplicado = null;
+  var selQuitarTk = document.getElementById('tk-nuevo-metodo');
+  if(selQuitarTk && selQuitarTk.value === 'nota_credito') selQuitarTk.value = tkMetodoPrevio;   // sin saldo aplicado ya no puede quedar "Nota de crédito"
   renderBannerSaldoFavorTicket(clienteId, cliente, saldoDisponible);
   actualizarTotalTicket();
+}
+
+// Método de pago del ticket: "Nota de crédito" consulta y aplica el saldo a favor del cliente.
+// Si cubre todo el ticket queda pagado con nota de crédito; si no alcanza, se aplica lo que hay y el resto
+// se cobra con el método que estaba elegido.
+function cambioMetodoTicket() {
+  var sel = document.getElementById('tk-nuevo-metodo');
+  if(!sel) return;
+  if(sel.value === 'nota_credito') { usarNotaCreditoComoPagoTicket(); return; }
+  tkMetodoPrevio = sel.value;
+  actualizarComisionTicket();
+}
+function usarNotaCreditoComoPagoTicket() {
+  var sel = document.getElementById('tk-nuevo-metodo');
+  var c = ticketClienteSel;
+  var volver = function(msg) {
+    if(msg) showToast(msg);
+    sel.value = tkMetodoPrevio;
+    actualizarComisionTicket();
+  };
+  if(!c || !c.id) { volver('⚠️ Para pagar con nota de crédito elige un cliente registrado'); return; }
+  if(!db) { volver('⚠️ Sin conexión: no se puede consultar el saldo a favor'); return; }
+  db.collection('saldos_favor').doc(c.id).get().then(function(doc){
+    if(!ticketClienteSel || ticketClienteSel.id !== c.id) return;
+    var saldo = doc.exists ? redondearCentavos(doc.data().saldo || 0) : 0;
+    if(!(saldo > 0)) { volver('🧾 ' + c.nombre + ' no tiene saldo a favor (nota de crédito)'); return; }
+    var total = totalTicket();
+    if(!(total > 0)) { volver('🧾 ' + c.nombre + ' tiene ' + fmtMoney(saldo) + ' a favor. Agrega los productos y vuelve a elegir Nota de crédito'); return; }
+    aplicarSaldoFavorTicket(c.id, c.nombre, saldo);
+    if(saldo >= total - 0.004) {
+      sel.value = 'nota_credito';
+      actualizarComisionTicket();
+      showToast('🧾 La nota de crédito cubre todo el ticket (' + fmtMoney(total) + ')');
+    } else {
+      sel.value = tkMetodoPrevio;
+      actualizarComisionTicket();
+      showToast('🧾 Saldo a favor aplicado: ' + fmtMoney(saldo) + ' · falta cobrar ' + fmtMoney(redondearCentavos(total - saldo)) + ' (' + sel.options[sel.selectedIndex].text + ')');
+    }
+  }).catch(function(e){ console.log('Error consultando saldo a favor:', e); volver('⚠️ No se pudo consultar el saldo a favor'); });
 }
 
 function agregarProductoTicket() {
@@ -13331,7 +13595,18 @@ function sugerirUltimoPrecioTicket(idx, clave) {
   };
   buscar(0).then(function(r){
     var fila = ticketProductos[idx];
-    if(!r || !fila || fila.clave !== clave) return;
+    if(!fila || fila.clave !== clave) return;
+    if(!r) {
+      // Sin historial de precio: usa el precio de venta del catálogo (Inventario), si lo tiene
+      var pLista = productosIndex[clave] ? (parseFloat(productosIndex[clave].precio) || 0) : 0;
+      if(pLista > 0 && !fila.precio) {
+        fila.precio = pLista;
+        fila.precioAuto = true;
+        fila.ultimoPrecioHTML = '<div style="font-size:10px;font-weight:700;color:#1D7A4F;margin:2px 0 0 2px;">📋 Precio de lista: $' + pLista.toFixed(2) + '</div>';
+        renderProductosTicket();
+      }
+      return;
+    }
     var precio = parseFloat(r.datos.ultimoPrecio) || 0;
     if(precio <= 0) return;
     fila.ultimoPrecioHTML =
@@ -13429,6 +13704,7 @@ function guardarTicket() {
   // nuevo, es dinero que el cliente ya le dio al negocio antes.
   var saldoFavorMonto = saldoFavorAplicadoTicket();
   var montoACobrar = montoACobrarTicket();
+  if(metodo === 'nota_credito' && montoACobrar > 0.004) { showToast('⚠️ La nota de crédito no cubre todo el ticket: elige cómo se paga el resto'); return; }
   var anticipo = total;
   var saldoPendiente = 0;
 
@@ -14142,34 +14418,56 @@ function agregarRestitucionSaldoFavorEnBatch(batch, rest, ventaId, folio) {
   });
 }
 
+// Recuadro con el motivo cuando una nota está cancelada (y si ya estaba entregada, qué pasó con el material)
+function notaCancelacionHTML(p) {
+  if(normStatusPedido(p) !== 'cancelado') return '';
+  var motivo = p.motivoCancelacion ? String(p.motivoCancelacion).replace(/&/g,'&amp;').replace(/</g,'&lt;') : 'sin motivo capturado';
+  return '<div style="margin-top:8px;background:#FEE2E2;border-radius:8px;padding:8px 10px;font-size:12px;color:#991B1B;">' +
+    '❌ <b>Nota cancelada' + (p.canceladaTrasEntrega ? ' (ya estaba entregada)' : '') + '.</b> Motivo: ' + motivo +
+    (p.canceladaTrasEntrega ? '<br>' + (p.materialRegresado === false ? '📦 El material NO regresó a bodega: el inventario no se tocó.' : '📦 El material regresó a bodega: se regresó al inventario.') : '') +
+    '</div>';
+}
+
 function cancelarPedido(docId) {
   if(currentUser && currentUser.role === 'Operador') { showToast('No tienes permiso para cancelar'); return; }
   var idx = pedidosCache.findIndex(function(p){ return p._docId === docId; });
   if(idx < 0) return;
   var pedido = pedidosCache[idx];
   if(pedido.s === 'cancelado') { showToast('Esa nota ya está cancelada'); return; }
-  var motivo = prompt('Motivo de la cancelación:');
+  var entregada = normStatusPedido(pedido) === 'entregado';
+  if(entregada && !(currentUser && (currentUser.role === 'Gerencia' || currentUser.role === 'Director'))) { showToast('Una nota ya entregada solo la cancela Gerencia o Director'); return; }
+  var motivo = prompt(entregada ? 'Esta nota YA FUE ENTREGADA. Motivo de la cancelación (obligatorio):' : 'Motivo de la cancelación:');
   if(motivo === null) return;
-  if(!confirm('¿Confirmar cancelación de la nota de venta?' + (corteNum(pedido.saldoFavorAplicado) > 0.004 ? '\n\nEsta nota se pagó con saldo a favor (' + fmtMoney(pedido.saldoFavorAplicado) + '): al cancelarla ese saldo regresa al cliente.' : ''))) return;
+  if(entregada && !motivo.trim()) { showToast('⚠️ Escribe el motivo: la nota ya estaba entregada'); return; }
+  if(!confirm((entregada ? '⚠️ Esta nota YA FUE ENTREGADA al cliente.\n\n' : '') + '¿Confirmar cancelación de la nota de venta?' + (corteNum(pedido.saldoFavorAplicado) > 0.004 ? '\n\nEsta nota se pagó con saldo a favor (' + fmtMoney(pedido.saldoFavorAplicado) + '): al cancelarla ese saldo regresa al cliente.' : ''))) return;
+  // Nota entregada: el material pudo quedarse con el cliente. Solo se regresa al inventario si de verdad volvió a la bodega.
+  var regresaMaterial = true;
+  if(entregada && pedido.inventarioAplicado === true && pedido.inventarioRevertido !== true) {
+    regresaMaterial = confirm('¿El material REGRESÓ a la bodega?\n\nAceptar = se regresa al inventario.\nCancelar = el inventario NO se toca (el cliente se quedó con el material).');
+  }
+  var opcionesCancelacion = { entregada: entregada, regresaMaterial: regresaMaterial };
   prepararRestitucionSaldoFavor(pedido, docId).then(function(rest){
     if(rest && rest.sinCliente && !confirm('Esta nota se pagó con ' + fmtMoney(rest.monto) + ' de saldo a favor, pero no se encontró a qué cliente regresarlo.\nSi la cancelas, el saldo NO se devuelve solo (avísale a José Manuel).\n¿Cancelar de todos modos?')) return;
-    ejecutarCancelacionPedido(docId, pedido, motivo, rest && !rest.sinCliente ? rest : null);
+    ejecutarCancelacionPedido(docId, pedido, motivo, rest && !rest.sinCliente ? rest : null, opcionesCancelacion);
   }).catch(function(e){
     console.log('Error revisando saldo a favor antes de cancelar:', e);
     showToast('⚠️ No se pudo revisar el saldo a favor de esta nota. Revisa tu internet e intenta de nuevo.');
   });
 }
 
-function ejecutarCancelacionPedido(docId, pedido, motivo, rest) {
-  var necesitaRevertir = pedido.inventarioAplicado === true && pedido.inventarioRevertido !== true;
+function ejecutarCancelacionPedido(docId, pedido, motivo, rest, opciones) {
+  opciones = opciones || {};
+  var necesitaRevertir = pedido.inventarioAplicado === true && pedido.inventarioRevertido !== true && opciones.regresaMaterial !== false;
   pedido.s = 'cancelado';
   pedido.motivoCancelacion = motivo;
+  if(opciones.entregada) { pedido.canceladaTrasEntrega = true; pedido.materialRegresado = opciones.regresaMaterial !== false; }
   if(db) {
     var payload = {
       s: 'cancelado',
       motivoCancelacion: motivo,
-      historial: firebase.firestore.FieldValue.arrayUnion({ status: 'cancelado', user: currentUser ? currentUser.name : '', motivo: motivo, timestamp: Date.now() })
+      historial: firebase.firestore.FieldValue.arrayUnion({ status: 'cancelado', user: currentUser ? currentUser.name : '', motivo: motivo + (opciones.entregada ? ' (nota ya entregada)' : ''), timestamp: Date.now() })
     };
+    if(opciones.entregada) { payload.canceladaTrasEntrega = true; payload.materialRegresado = opciones.regresaMaterial !== false; }
     if(necesitaRevertir) payload.inventarioRevertido = true;
     if(rest) { payload.saldoFavorRestituido = rest.monto; payload.saldoFavorRestituidoEl = Date.now(); }
     var batch = db.batch();
@@ -14193,7 +14491,7 @@ function ejecutarCancelacionPedido(docId, pedido, motivo, rest) {
       });
     }).catch(function(e){ console.log(e); showToast('⚠️ Error al cancelar / revertir inventario'); });
   }
-  showToast('❌ Nota de venta cancelada' + (necesitaRevertir ? ' — inventario revertido' : '') + (rest ? ' — ' + fmtMoney(rest.monto) + ' de saldo a favor regresó a ' + rest.cliente : ''));
+  showToast('❌ Nota de venta cancelada' + (opciones.entregada ? ' (ya estaba entregada)' : '') + (necesitaRevertir ? ' — inventario revertido' : '') + (rest ? ' — ' + fmtMoney(rest.monto) + ' de saldo a favor regresó a ' + rest.cliente : ''));
   renderActivaPedidos();
 }
 
@@ -14874,7 +15172,7 @@ function pintarNotaDesdeCotizacionPedido(cot, p) {
   document.getElementById('nota-cli-nombre').textContent = p.cliente || cot.cliente || 'Público en General';
   document.getElementById('nota-cli-tel').textContent = p.telefono || cot.clienteTel || '';
   document.getElementById('nota-cli-dom').textContent = p.direccion || cot.clienteDom || '';
-  document.getElementById('nota-pago').textContent = p.pago || cot.pago || 'efectivo';
+  document.getElementById('nota-pago').textContent = etiquetaPagoNota(p.pago || cot.pago || 'efectivo');
   var descVal = sub * desc / 100;
   document.getElementById('nota-subtotal').textContent = fmtMoney(sub);
   document.getElementById('nota-desc-val').textContent = '-' + fmtMoney(descVal);
@@ -14895,7 +15193,7 @@ function pintarNotaDesdePedidoManual(p) {
   document.getElementById('nota-cli-nombre').textContent = p.cliente || p.c || 'Público en General';
   document.getElementById('nota-cli-tel').textContent = p.telefono || '';
   document.getElementById('nota-cli-dom').textContent = p.direccion || '';
-  document.getElementById('nota-pago').textContent = p.pago || 'efectivo';
+  document.getElementById('nota-pago').textContent = etiquetaPagoNota(p.pago || 'efectivo');
   var total = p.m || 0;
   document.getElementById('nota-subtotal').textContent = fmtMoney(total);
   document.getElementById('nota-desc-val').textContent = '-' + fmtMoney(0);
