@@ -171,6 +171,52 @@ console.log('\n6) Storage (constancias fiscales)');
   await falla('personal no sube en ruta no declarada', uploadString(ref(s(ctxStaff('josemanuel')), 'otra/cosa.txt'), 'hola'));
 }
 
+// ── 7. Integraciones Shopify / Stripe ──
+console.log('\n7) Pedidos en línea, pago de cotizaciones, bitácora y config de integraciones');
+{
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const d = ctx.firestore();
+    await setDoc(doc(d, 'pedidos_online', 'shopify_1'), { canal: 'shopify', status: 'PAGADO_POR_ENVIAR', total: 2100, vistoPor: null, pedidoCRMId: null });
+    await setDoc(doc(d, 'cotizaciones', 'cot_pagada'), { folio: 9, total: 1500, status: 'pendiente', pagoOnline: { estado: 'LINK_ENVIADO', monto: 1750 } });
+    await setDoc(doc(d, 'webhook_eventos', 'stripe_evt_1'), { fuente: 'stripe' });
+    await setDoc(doc(d, 'config_integraciones', 'general'), { umbralEnvioGratis: 2000, tarifaFlete: 250 });
+  });
+  const iv = ctxStaff('ivette').firestore();
+  const jm = ctxStaff('josemanuel').firestore();
+
+  // pedidos_online
+  await pasa('Ivette lista pedidos en línea', getDocs(collection(iv, 'pedidos_online')));
+  await pasa('Ivette marca visto', updateDoc(doc(iv, 'pedidos_online', 'shopify_1'), { vistoPor: 'Ivette', vistoEn: 1 }));
+  await falla('Ivette NO crea pedido en línea falso', setDoc(doc(iv, 'pedidos_online', 'falso'), { canal: 'shopify', status: 'PAGADO_POR_ENVIAR', total: 1 }));
+  await falla('Ivette NO cambia el total', updateDoc(doc(iv, 'pedidos_online', 'shopify_1'), { total: 1 }));
+  await falla('Ivette NO pone estatus inventado', updateDoc(doc(iv, 'pedidos_online', 'shopify_1'), { status: 'REGALADO' }));
+  await falla('Ivette NO borra pedido en línea', deleteDoc(doc(iv, 'pedidos_online', 'shopify_1')));
+  await pasa('Ivette lo convierte a NV', updateDoc(doc(iv, 'pedidos_online', 'shopify_1'), { status: 'CONVERTIDO', pedidoCRMId: 'abc', convertidoPor: 'Ivette', convertidoEn: 2 }));
+  await falla('Director tampoco crea pedidos en línea a mano', setDoc(doc(jm, 'pedidos_online', 'falso2'), { status: 'PAGADO_POR_ENVIAR' }));
+
+  // cotizaciones.pagoOnline solo lo escriben las funciones
+  await pasa('Ivette crea cotización normal', addDoc(collection(iv, 'cotizaciones'), { folio: 10, total: 100, status: 'pendiente' }));
+  await falla('Ivette NO crea cotización ya "pagada"', addDoc(collection(iv, 'cotizaciones'), { folio: 11, total: 100, status: 'pendiente', pagoOnline: { estado: 'PAGADA' } }));
+  await pasa('Ivette cambia status de cotización con link', updateDoc(doc(iv, 'cotizaciones', 'cot_pagada'), { status: 'contactado' }));
+  await falla('Ivette NO marca la cotización PAGADA a mano', updateDoc(doc(iv, 'cotizaciones', 'cot_pagada'), { 'pagoOnline.estado': 'PAGADA' }));
+  await falla('Director tampoco marca PAGADA a mano', updateDoc(doc(jm, 'cotizaciones', 'cot_pagada'), { pagoOnline: { estado: 'PAGADA' } }));
+
+  // bitácora y config
+  await pasa('Director lee bitácora de webhooks', getDoc(doc(jm, 'webhook_eventos', 'stripe_evt_1')));
+  await falla('Ivette NO lee bitácora de webhooks', getDoc(doc(iv, 'webhook_eventos', 'stripe_evt_1')));
+  await falla('Director NO escribe bitácora', setDoc(doc(jm, 'webhook_eventos', 'x'), { a: 1 }));
+  await pasa('Ivette lee config de flete', getDoc(doc(iv, 'config_integraciones', 'general')));
+  await falla('Ivette NO cambia la tarifa de flete', updateDoc(doc(iv, 'config_integraciones', 'general'), { tarifaFlete: 0 }));
+  await pasa('Director cambia la tarifa de flete', updateDoc(doc(jm, 'config_integraciones', 'general'), { tarifaFlete: 300 }));
+
+  for (const [q, ctx] of Object.entries(intrusos)) {
+    const d = ctx.firestore();
+    await falla(q + ' lee pedidos en línea', getDocs(collection(d, 'pedidos_online')));
+    await falla(q + ' lee config de integraciones', getDoc(doc(d, 'config_integraciones', 'general')));
+    await falla(q + ' marca visto un pedido en línea', updateDoc(doc(d, 'pedidos_online', 'shopify_1'), { vistoPor: 'x' }));
+  }
+}
+
 await env.cleanup();
 console.log('\nRESULTADO: ' + ok + ' pruebas correctas · ' + mal + ' fallidas');
 process.exit(mal ? 1 : 0);

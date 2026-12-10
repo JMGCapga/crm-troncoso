@@ -103,7 +103,35 @@ service cloud.firestore {
     match /compras/{id} { allow read, write: if esStaff(); }
     match /config_impresion/{id} { allow read, write: if esStaff(); }
     match /cortes/{id} { allow read, write: if esStaff(); }
-    match /cotizaciones/{id} { allow read, write: if esStaff(); }
+    // Cotizaciones: el personal trabaja normal, pero el estado del pago en línea (pagoOnline)
+    // solo lo escriben las Cloud Functions (link de Stripe y webhook). Así nadie la marca "PAGADA" a mano.
+    match /cotizaciones/{id} {
+      allow read, delete: if esStaff();
+      allow create: if esStaff() && !('pagoOnline' in request.resource.data);
+      allow update: if esStaff() && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['pagoOnline']);
+    }
+
+    // ── Integraciones (Shopify / Stripe) ──
+    // Pedidos pagados en línea: los crean SOLO las Cloud Functions. El personal los ve y solo
+    // puede marcarlos vistos o convertidos a Nota de Venta.
+    match /pedidos_online/{id} {
+      allow read: if esStaff();
+      allow create, delete: if false;
+      allow update: if esStaff()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'vistoPor', 'vistoEn', 'pedidoCRMId', 'convertidoPor', 'convertidoEn', 'notaInterna'])
+        && request.resource.data.status in ['PAGADO_POR_ENVIAR', 'CONVERTIDO', 'CANCELADO'];
+    }
+    // Bitácora de webhooks: solo lectura para Director/Gerencia
+    match /webhook_eventos/{id} {
+      allow read: if esAdmin();
+      allow write: if false;
+    }
+    // Flete, umbral de envío gratis y CP permitidos: el personal lee, Director/Gerencia cambian
+    match /config_integraciones/{id} {
+      allow read: if esStaff();
+      allow write: if esAdmin();
+    }
     match /cuentas_cobrar/{id} { allow read, write: if esStaff(); }
     match /cuentas_pagar/{id} { allow read, write: if esStaff(); }
     match /danos/{id} { allow read, write: if esStaff(); }
