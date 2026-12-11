@@ -40,14 +40,14 @@
    | Campo | Tipo | Ejemplo |
    |---|---|---|
    | `umbralEnvioGratis` | number | `2000` |
-   | `tarifaFlete` | number | **pendiente de definir** (sin esto, los links con envío de menos de $2,000 se bloquean con aviso) |
-   | `cpRangosCubiertos` | array de arrays | 🟢 se cobra y despacha directo. Si no existe en Firestore se usa el de `functions/lib/reglas.js` |
-   | `cpRangosRevisar` | array de arrays | 🟡 alcaldías parciales: deja cobrar pero avisa "confirma la dirección" |
+   | `tarifaFlete` | number | `500` (definido dic 2026) |
+   | `cpRangosCubiertos` | array de `{ini, fin}` (Firestore no acepta listas dentro de listas) | 🟢 se cobra y despacha directo. Si no existe en Firestore se usa el de `functions/lib/reglas.js` |
+   | `cpRangosRevisar` | array de `{ini, fin}` | 🟡 alcaldías parciales: deja cobrar pero avisa "confirma la dirección" |
    | `cpSueltosCubiertos` | array | CP sueltos que SÍ entran aunque estén en 🟡 o 🔴, p. ej. `["57100"]` |
    | `cpSueltosFuera` | array | CP sueltos que NO entran aunque su rango esté en 🟢/🟡 |
    | `rsVentasEnLinea` | string | `"JMG"` (razón social de las NV que vienen de Shopify) |
 
-   Zona base (dic 2026): 🟢 Benito Juárez, Coyoacán, Cuauhtémoc, Iztacalco, Iztapalapa, Tláhuac, V. Carranza y 11800–11870 (Escandón/San Miguel Chapultepec/Tacubaya). 🟡 Álvaro Obregón, GAM, resto de Miguel Hidalgo, Tlalpan, Xochimilco y Neza. 🔴 Azcapotzalco, Cuajimalpa, Magdalena Contreras, Milpa Alta y el resto del Edomex.
+   Zona base (dic 2026): 🟢 Benito Juárez, Coyoacán, Cuauhtémoc, Iztacalco, Iztapalapa, Tláhuac, V. Carranza y 11800–11870 (Escandón/San Miguel Chapultepec/Tacubaya). 🟡 Álvaro Obregón, GAM, resto de Miguel Hidalgo, Tlalpan, Xochimilco, Neza y Azcapotzalco (solo antes de Circuito Interior). 🔴 Cuajimalpa, Magdalena Contreras, Milpa Alta y el resto del Edomex.
 8. **Subir `index.html`** a GitHub Pages como siempre.
 
 ## Probar (modo prueba)
