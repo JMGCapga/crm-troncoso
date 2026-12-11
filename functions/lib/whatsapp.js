@@ -4,7 +4,7 @@
 
 const crypto = require('crypto');
 
-const GRAPH = 'https://graph.facebook.com/v23.0';
+const GRAPH = 'https://graph.facebook.com/v25.0';
 
 // Firma X-Hub-Signature-256 = 'sha256=' + HMAC_SHA256(appSecret, rawBody)
 function firmaMetaValida(rawBody, header, appSecret) {
