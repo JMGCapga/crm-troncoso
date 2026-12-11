@@ -4,7 +4,7 @@
 
 const crypto = require('crypto');
 
-const TIENDA = 'materialestroncoso.myshopify.com';
+const TIENDA = '01a272-54.myshopify.com'; // dominio interno (el admin usa el alias materialestroncoso)
 const VERSION = '2026-07';
 
 let tokenCache = { valor: null, vence: 0 };
