@@ -231,6 +231,8 @@ test('Stripe: pago del link → pedido online + cotización PAGADA + link apagad
 });
 
 test('Stripe: OXXO pendiente no crea pedido hasta async_payment_succeeded', async () => {
+  datos.set('cotizaciones/cotOxxo', { folio: 40, cliente: 'X', total: 999, status: 'pendiente', productos: [{ clave: '100113', desc: 'Hecho en Stripe', cant: 1, precio: 999, imp: 999 }],
+    pagoOnline: { estado: 'LINK_ENVIADO', paymentLinkId: 'plink_9', flete: 0, monto: 999 } });
   const session = { id: 'cs_oxxo', payment_link: 'plink_9', payment_status: 'unpaid', amount_total: 99900, currency: 'mxn', created: 1, customer_details: { name: 'X' }, metadata: {} };
   await llamar(fns.webhookStripe, eventoStripe('checkout.session.completed', session).req);
   assert.ok(!datos.has('pedidos_online/stripe_cs_oxxo'));
@@ -245,4 +247,11 @@ test('Stripe: firma inválida → 400', async () => {
   req.rawBody = Buffer.from(req.rawBody.toString().replace('cs_x', 'cs_y'));
   const r = await llamar(fns.webhookStripe, req);
   assert.strictEqual(r.code, 400);
+});
+
+test('Stripe: un cobro que no es link del CRM (p. ej. Shopify) se ignora y no duplica alerta', async () => {
+  const session = { id: 'cs_shop', payment_link: null, payment_status: 'paid', amount_total: 50000, currency: 'mxn', created: 1, customer_details: { name: 'Y' }, metadata: {} };
+  const r = await llamar(fns.webhookStripe, eventoStripe('checkout.session.completed', session).req);
+  assert.strictEqual(r.code, 200);
+  assert.ok(!datos.has('pedidos_online/stripe_cs_shop'));
 });
