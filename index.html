@@ -1339,6 +1339,7 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
       <div class="card">
         <div class="card-title">📦 Inventario</div>
         <button type="button" class="btn btn-naranja" id="inv-btn-nuevo" style="display:none;width:100%;margin-bottom:10px;" onclick="abrirNuevoProducto()">➕ Nuevo Producto</button>
+        <button type="button" class="btn btn-gris" id="inv-btn-shopify" style="display:none;width:100%;margin-bottom:10px;" onclick="abrirSyncShopify()">🛒 Shopify: precios y existencias</button>
         <div class="search-wrap">
           <span class="ico">🔍</span>
           <input type="text" id="inv-search" placeholder="Buscar por clave o descripción..." oninput="renderInventarioLista()" autocomplete="off">
@@ -3210,6 +3211,8 @@ function iniciarInventario() {
   renderInventarioLista();
   var btnNuevo = document.getElementById('inv-btn-nuevo');
   if(btnNuevo) btnNuevo.style.display = puedeAgregarProducto() ? '' : 'none';
+  var btnShop = document.getElementById('inv-btn-shopify');
+  if(btnShop) btnShop.style.display = puedeDevolverSaldoFavor() ? '' : 'none';
   var panelPermisos = document.getElementById('inv-permisos-panel');
   if(panelPermisos) {
     if(puedeVerPanelPermisos()) { panelPermisos.style.display = ''; renderPanelPermisos(); }
@@ -16594,6 +16597,108 @@ function poEnviarLinkWA() {
   var t = String(u.cot.clienteTel).replace(/[^0-9]/g, '');
   var num = t.indexOf('52') === 0 && t.length > 10 ? t : '52' + t;
   window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(poMensajeLinkWA(u.cot, u.d)), '_blank');
+}
+</script>
+<script>
+// ════ FASE 3 — Sincronizar CRM → Shopify (solo Director / Gerencia) ════
+// La función sincronizarShopify compara por SKU = clave. "Revisar" no cambia nada; "Aplicar" manda
+// precio y existencias del CRM a Shopify. El interruptor enciende la sincronización automática
+// (cada cambio de precio o existencia en el CRM se refleja solo en Shopify).
+var shSync = { filas: [], resumen: null, cargando: false, cfg: null, soloDif: true };
+
+function shEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function shMoneda(n){ return n == null || isNaN(n) ? '—' : '$' + Number(n).toLocaleString('es-MX', {minimumFractionDigits:2, maximumFractionDigits:2}); }
+
+function abrirSyncShopify() {
+  if(!puedeDevolverSaldoFavor()) { showToast('Solo Gerencia o Director'); return; }
+  var m = document.getElementById('sh-modal');
+  if(!m) {
+    m = document.createElement('div'); m.id = 'sh-modal';
+    m.style.cssText = 'position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,0.6);display:flex;align-items:flex-start;justify-content:center;padding:20px 12px;overflow-y:auto;';
+    m.onclick = function(e){ if(e.target === m) m.remove(); };
+    document.body.appendChild(m);
+  }
+  db.collection('config_integraciones').doc('general').get().then(function(d){
+    var c = (d.exists && d.data().shopifySync) || {};
+    shSync.cfg = { activo: !!c.activo, precios: c.precios !== false, existencias: c.existencias !== false };
+    shRender();
+  }).catch(function(){ shSync.cfg = { activo:false, precios:true, existencias:true }; shRender(); });
+  shRender();
+}
+
+function shRender() {
+  var m = document.getElementById('sh-modal'); if(!m) return;
+  var c = shSync.cfg || { activo:false, precios:true, existencias:true };
+  var html = '<div style="background:#fff;border-radius:14px;padding:20px;max-width:760px;width:100%;">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">' +
+      '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:22px;letter-spacing:1px;">🛒 SHOPIFY ← CRM</div>' +
+      '<button class="btn btn-gris" onclick="document.getElementById(\'sh-modal\').remove()" style="font-size:12px;padding:6px 12px;">Cerrar</button></div>' +
+    '<div style="font-size:12px;color:#6B6560;margin-bottom:12px;">El CRM manda: precio y existencia de cada clave se copian al producto de Shopify con el mismo SKU. Productos sin SKU o que no existen en el CRM no se tocan.</div>' +
+    '<div style="border:1.5px solid var(--borde);border-radius:10px;padding:12px;margin-bottom:12px;background:#FAFAF8;">' +
+      '<label style="display:flex;gap:8px;align-items:center;font-weight:700;font-size:14px;"><input type="checkbox" id="sh-activo" ' + (c.activo?'checked':'') + ' onchange="shGuardarCfg()"> Sincronización automática ' + (c.activo ? '<span style="color:#16A34A;">ENCENDIDA</span>' : '<span style="color:#DC2626;">APAGADA</span>') + '</label>' +
+      '<div style="display:flex;gap:16px;margin-top:8px;font-size:13px;">' +
+        '<label><input type="checkbox" id="sh-precios" ' + (c.precios?'checked':'') + ' onchange="shGuardarCfg()"> Precios</label>' +
+        '<label><input type="checkbox" id="sh-existencias" ' + (c.existencias?'checked':'') + ' onchange="shGuardarCfg()"> Existencias</label></div>' +
+    '</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">' +
+      '<button class="btn btn-gris" ' + (shSync.cargando?'disabled':'') + ' onclick="shEjecutar(\'revisar\')">🔍 Revisar diferencias</button>' +
+      '<button class="btn btn-naranja" ' + (shSync.cargando || !shSync.resumen || !shSync.resumen.diferentes ? 'disabled' : '') + ' onclick="shEjecutar(\'aplicar\')">⬆️ Aplicar a Shopify' + (shSync.resumen && shSync.resumen.diferentes ? ' (' + shSync.resumen.diferentes + ')' : '') + '</button>' +
+      '<label style="font-size:12px;display:flex;align-items:center;gap:4px;"><input type="checkbox" ' + (shSync.soloDif?'checked':'') + ' onchange="shSync.soloDif=this.checked;shRender()"> Solo diferencias</label>' +
+    '</div>';
+  if(shSync.cargando) html += '<div style="padding:16px;text-align:center;color:#6B6560;">Consultando Shopify…</div>';
+  if(shSync.resumen) {
+    var r = shSync.resumen;
+    html += '<div style="font-size:12px;margin-bottom:8px;">' + r.total + ' productos con SKU en Shopify · <b style="color:#16A34A;">' + r.iguales + ' iguales</b> · <b style="color:#D97706;">' + r.diferentes + ' diferentes</b> · ' + r.sinCRM + ' sin clave en el CRM · sucursal: ' + shEsc(r.sucursal) + '</div>';
+    var filas = shSync.filas.filter(function(f){ return !shSync.soloDif || f.estado !== 'IGUAL'; });
+    html += '<div style="max-height:50vh;overflow:auto;border:1px solid var(--borde);border-radius:8px;"><table style="width:100%;border-collapse:collapse;font-size:12px;">' +
+      '<tr style="background:#F0EDE8;position:sticky;top:0;"><th style="padding:6px;text-align:left;">SKU</th><th style="text-align:left;">Producto</th><th>Precio Shopify</th><th>Precio CRM</th><th>Exist. Shopify</th><th>Exist. CRM</th></tr>';
+    filas.forEach(function(f){
+      var sin = f.estado === 'SIN_CRM';
+      html += '<tr style="border-top:1px solid #EEE;' + (sin ? 'color:#999;' : '') + '">' +
+        '<td style="padding:6px;font-family:monospace;">' + shEsc(f.sku) + '</td>' +
+        '<td>' + shEsc(f.titulo) + (sin ? ' <i>(clave no existe en CRM)</i>' : '') + '</td>' +
+        '<td style="text-align:right;">' + shMoneda(f.precioShopify) + '</td>' +
+        '<td style="text-align:right;' + (f.cambiaPrecio ? 'font-weight:700;color:#D97706;' : '') + '">' + (sin ? '—' : shMoneda(f.precioCRM)) + '</td>' +
+        '<td style="text-align:right;">' + (f.disponibleShopify == null ? '—' : f.disponibleShopify) + '</td>' +
+        '<td style="text-align:right;' + (f.cambiaExistencia ? 'font-weight:700;color:#D97706;' : '') + '">' + (sin ? '—' : f.existenciaCRM) + '</td></tr>';
+    });
+    if(!filas.length) html += '<tr><td colspan="6" style="padding:14px;text-align:center;color:#16A34A;">Todo cuadra ✅</td></tr>';
+    html += '</table></div>';
+  }
+  html += '</div>';
+  m.innerHTML = html;
+}
+
+function shGuardarCfg() {
+  var nuevo = {
+    activo: document.getElementById('sh-activo').checked,
+    precios: document.getElementById('sh-precios').checked,
+    existencias: document.getElementById('sh-existencias').checked
+  };
+  if(nuevo.activo && !(shSync.cfg && shSync.cfg.activo) && !confirm('¿Encender la sincronización automática?\n\nDesde ahora cada cambio de precio o existencia en el CRM se copia solo a Shopify.\nRecomendado: primero "Revisar diferencias" y "Aplicar".')) { shRender(); return; }
+  db.collection('config_integraciones').doc('general').set({ shopifySync: nuevo }, { merge: true }).then(function(){
+    shSync.cfg = nuevo; shRender(); showToast('✅ Guardado');
+  }).catch(function(e){ showToast('⚠️ No se guardó: ' + e.message); shRender(); });
+}
+
+function shEjecutar(modo) {
+  if(modo === 'aplicar' && !confirm('¿Mandar a Shopify ' + shSync.resumen.diferentes + ' cambios de precio/existencia del CRM?')) return;
+  var c = shSync.cfg || { precios:true, existencias:true };
+  shSync.cargando = true; shRender();
+  firebase.functions().httpsCallable('sincronizarShopify', { timeout: 300000 })({ modo: modo, precios: c.precios, existencias: c.existencias }).then(function(r){
+    var d = r.data || {};
+    shSync.filas = d.filas || []; shSync.resumen = d.resumen; shSync.cargando = false;
+    if(d.aplicado) {
+      if(d.errores && d.errores.length) alert('Se aplicó con ' + d.errores.length + ' errores:\n\n' + d.errores.slice(0,8).join('\n'));
+      else showToast('✅ Shopify actualizado');
+      shSync.cargando = true; shRender();
+      return shEjecutar('revisar');
+    }
+    shRender();
+  }).catch(function(e){
+    shSync.cargando = false; shRender();
+    alert('⚠️ ' + (e.message || 'Error con Shopify'));
+  });
 }
 </script>
 </body>
