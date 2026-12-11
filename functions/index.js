@@ -9,7 +9,7 @@
 //   firebase functions:secrets:set SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET (Fase 3)
 
 const { onRequest, onCall, HttpsError } = require('firebase-functions/https');
-const { onDocumentUpdated, onDocumentWritten } = require('firebase-functions/firestore');
+const { onDocumentUpdated, onDocumentWritten, onDocumentCreated } = require('firebase-functions/firestore');
 const { defineSecret } = require('firebase-functions/params');
 const { setGlobalOptions, logger } = require('firebase-functions');
 const { initializeApp } = require('firebase-admin/app');
@@ -18,6 +18,8 @@ const Stripe = require('stripe');
 const R = require('./lib/reglas');
 const { firmaShopifyValida } = require('./lib/firmas');
 const SH = require('./lib/shopify');
+const WA = require('./lib/whatsapp');
+const A = require('./lib/agente');
 
 initializeApp();
 const db = getFirestore();
@@ -28,6 +30,11 @@ const STRIPE_WEBHOOK_SECRET = defineSecret('STRIPE_WEBHOOK_SECRET');
 const SHOPIFY_WEBHOOK_SECRET = defineSecret('SHOPIFY_WEBHOOK_SECRET');
 const SHOPIFY_CLIENT_ID = defineSecret('SHOPIFY_CLIENT_ID');
 const SHOPIFY_CLIENT_SECRET = defineSecret('SHOPIFY_CLIENT_SECRET');
+const WHATSAPP_TOKEN = defineSecret('WHATSAPP_TOKEN');
+const WHATSAPP_APP_SECRET = defineSecret('WHATSAPP_APP_SECRET');
+const WHATSAPP_VERIFY_TOKEN = defineSecret('WHATSAPP_VERIFY_TOKEN');
+const ANTHROPIC_API_KEY = defineSecret('ANTHROPIC_API_KEY');
+const OPENAI_API_KEY = defineSecret('OPENAI_API_KEY');
 
 async function leerConfig() {
   const snap = await db.collection('config_integraciones').doc('general').get();
@@ -124,6 +131,20 @@ async function procesarSesionPagada(stripe, session) {
     });
   } : null);
 
+  // Venta de la Línea B: se marca la conversación y se confirma al cliente por WhatsApp (mejor esfuerzo)
+  if (nuevo && cot && cot.origenWA && cot.origenWA.telefono) {
+    const tel = cot.origenWA.telefono;
+    try {
+      await convRef(tel).set({ estado: 'VENTA_PAGADA', pagadoEn: Date.now(), montoPagado: pedido.total }, { merge: true });
+      const folio = 'COT-' + String(cot.folio).padStart(3, '0');
+      const texto = pedido.modoEntrega === 'recoge'
+        ? '✅ ¡Pago recibido! Tu pedido ' + folio + ' queda listo para recoger en ' + cfg.direccionSucursal + '. Gracias por tu compra.'
+        : '✅ ¡Pago recibido! Tu pedido ' + folio + ' entra a ruta (24-48 h hábiles). ' + cfg.politicaEntrega + ' El chofer te llama antes de salir. Gracias por tu compra.';
+      const waId = await clienteWA(cfg).enviarTexto(tel, texto);
+      await convRef(tel).collection('mensajes').doc(waId || ('sistema_' + Date.now())).set({ de: 'agente', tipo: 'text', texto: texto, ts: Date.now(), sistema: true });
+    } catch (e) { logger.warn('Confirmación WA ' + tel, e.message); }
+  }
+
   // El link ya se usó: se apaga para que nadie más pague (además del límite de 1 sesión)
   if (nuevo && session.payment_link) {
     const linkId = typeof session.payment_link === 'string' ? session.payment_link : session.payment_link.id;
@@ -133,7 +154,7 @@ async function procesarSesionPagada(stripe, session) {
   return { nuevo: nuevo, pedido: pedido };
 }
 
-exports.webhookStripe = onRequest({ secrets: [STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET], cors: false }, async (req, res) => {
+exports.webhookStripe = onRequest({ secrets: [STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, WHATSAPP_TOKEN], cors: false }, async (req, res) => {
   if (req.method !== 'POST') { res.status(405).send('Solo POST'); return; }
   const stripe = new Stripe(STRIPE_SECRET_KEY.value());
   let event;
@@ -180,15 +201,10 @@ exports.webhookStripe = onRequest({ secrets: [STRIPE_SECRET_KEY, STRIPE_WEBHOOK_
 // FASE 2 — Crear Link de Pago desde una cotización del CRM
 // data: { cotizacionId, modoEntrega: 'envio'|'recoge', cp }
 // ════════════════════════════════════════════════════════════
-exports.crearLinkPagoStripe = onCall({ secrets: [STRIPE_SECRET_KEY] }, async (request) => {
-  const tok = (request.auth && request.auth.token) || {};
-  const proveedor = tok.firebase && tok.firebase.sign_in_provider;
-  if (proveedor !== 'password' || R.STAFF.indexOf(tok.email) === -1) {
-    throw new HttpsError('permission-denied', 'Solo el personal del CRM puede generar links de pago');
-  }
-  const data = request.data || {};
-  const cotizacionId = String(data.cotizacionId || '');
-  const modo = data.modoEntrega === 'recoge' ? 'recoge' : 'envio';
+// Núcleo del link de pago (lo usan el CRM y el agente de WhatsApp). Lanza HttpsError con mensajes claros.
+async function generarLinkPago(opts) {
+  const cotizacionId = String(opts.cotizacionId || '');
+  const modo = opts.modoEntrega === 'recoge' ? 'recoge' : 'envio';
   if (!cotizacionId) throw new HttpsError('invalid-argument', 'Falta la cotización');
 
   const ref = db.collection('cotizaciones').doc(cotizacionId);
@@ -200,8 +216,8 @@ exports.crearLinkPagoStripe = onCall({ secrets: [STRIPE_SECRET_KEY] }, async (re
   if (cot.status === 'cerrado' || cot.status === 'perdido') throw new HttpsError('failed-precondition', 'La cotización está ' + cot.status);
   if (!(cot.total > 0)) throw new HttpsError('failed-precondition', 'La cotización no tiene total');
 
-  const cfg = await leerConfig();
-  const cp = R.normCP(data.cp || cot.cpEntrega || '');
+  const cfg = opts.cfg || await leerConfig();
+  const cp = R.normCP(opts.cp || cot.cpEntrega || '');
   const zona = modo === 'envio' ? R.zonaCP(cp, cfg) : 'RECOGE';
   if (modo === 'envio') {
     if (!cp) throw new HttpsError('invalid-argument', 'Captura el código postal de entrega');
@@ -209,7 +225,7 @@ exports.crearLinkPagoStripe = onCall({ secrets: [STRIPE_SECRET_KEY] }, async (re
   }
 
   let cobro;
-  try { cobro = R.calcularCobro(cot.total, modo, cfg); }
+  try { cobro = R.calcularCobro(cot.total, modo, cfg, zona); }
   catch (e) {
     if (e.code === 'SIN_TARIFA_FLETE') throw new HttpsError('failed-precondition', 'Gerencia aún no define la tarifa de flete. Mientras, usa "Recoge en sucursal" o sube el pedido a $' + cfg.umbralEnvioGratis);
     throw e;
@@ -233,7 +249,7 @@ exports.crearLinkPagoStripe = onCall({ secrets: [STRIPE_SECRET_KEY] }, async (re
   }];
   if (cobro.flete > 0) {
     lineItems.push({
-      price_data: { currency: 'mxn', unit_amount: Math.round(cobro.flete * 100), product_data: { name: 'Flete local (pedido menor a $' + cfg.umbralEnvioGratis + ')' } },
+      price_data: { currency: 'mxn', unit_amount: Math.round(cobro.flete * 100), product_data: { name: cobro.siempreFlete ? 'Flete local (zona con flete)' : 'Flete local (pedido menor a $' + cfg.umbralEnvioGratis + ')' } },
       quantity: 1
     });
   }
@@ -271,12 +287,22 @@ exports.crearLinkPagoStripe = onCall({ secrets: [STRIPE_SECRET_KEY] }, async (re
       monto: cobro.total,
       modoEntrega: modo,
       zona: zona,
-      creadoPor: tok.email,
+      creadoPor: opts.creadoPor || 'sistema',
       creadoEn: Date.now()
     }
   });
 
   return { url: link.url, monto: cobro.total, flete: cobro.flete, materiales: cobro.materiales, envioGratis: cobro.envioGratis, faltaParaEnvioGratis: cobro.faltaParaEnvioGratis, zona: zona, reutilizado: false };
+}
+
+exports.crearLinkPagoStripe = onCall({ secrets: [STRIPE_SECRET_KEY] }, async (request) => {
+  const tok = (request.auth && request.auth.token) || {};
+  const proveedor = tok.firebase && tok.firebase.sign_in_provider;
+  if (proveedor !== 'password' || R.STAFF.indexOf(tok.email) === -1) {
+    throw new HttpsError('permission-denied', 'Solo el personal del CRM puede generar links de pago');
+  }
+  const data = request.data || {};
+  return generarLinkPago({ cotizacionId: data.cotizacionId, modoEntrega: data.modoEntrega, cp: data.cp, creadoPor: tok.email });
 });
 
 
@@ -436,4 +462,247 @@ exports.sincronizarShopify = onCall({ secrets: [SHOPIFY_CLIENT_ID, SHOPIFY_CLIEN
       };
     })
   };
+});
+
+// ════════════════════════════════════════════════════════════
+// FASE 4 — Línea B de WhatsApp: agente IA 24/7 + bandeja "Seguimiento Matutino"
+// Colecciones: wa_conversaciones/{telefono} y wa_conversaciones/{telefono}/mensajes/{id}
+// Config: config_integraciones/general.whatsapp = { phoneNumberId, agenteActivo, modelo }
+// ════════════════════════════════════════════════════════════
+const WA_SECRETOS = [WHATSAPP_TOKEN, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN, ANTHROPIC_API_KEY, OPENAI_API_KEY];
+
+function waCfg(cfg) {
+  return Object.assign({ phoneNumberId: null, agenteActivo: false, modelo: A.MODELO }, cfg.whatsapp || {});
+}
+function clienteWA(cfg) {
+  const w = waCfg(cfg);
+  if (!w.phoneNumberId) throw new Error('Falta config_integraciones/general.whatsapp.phoneNumberId');
+  return WA.crearCliente(String(WHATSAPP_TOKEN.value() || '').trim(), w.phoneNumberId);
+}
+function convRef(tel) { return db.collection('wa_conversaciones').doc(String(tel)); }
+function hoyMX() { return new Date(Date.now() - 6 * 3600 * 1000).toISOString().slice(0, 10); }
+
+// Webhook de Meta: GET = verificación, POST = mensajes entrantes (firmados)
+exports.webhookWhatsApp = onRequest({ secrets: [WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN], cors: false }, async (req, res) => {
+  if (req.method === 'GET') {
+    const ok = req.query['hub.mode'] === 'subscribe' && req.query['hub.verify_token'] === String(WHATSAPP_VERIFY_TOKEN.value() || '').trim();
+    if (ok) { res.status(200).send(String(req.query['hub.challenge'] || '')); return; }
+    res.status(403).send('Token inválido'); return;
+  }
+  if (req.method !== 'POST') { res.status(405).send('Solo GET/POST'); return; }
+  if (!WA.firmaMetaValida(req.rawBody, req.get('X-Hub-Signature-256'), String(WHATSAPP_APP_SECRET.value() || '').trim())) {
+    logger.warn('WhatsApp: firma inválida'); res.status(401).send('Firma inválida'); return;
+  }
+  try {
+    const entrantes = WA.mensajesEntrantes(req.body);
+    for (const m of entrantes) {
+      const ref = convRef(m.de);
+      const msgRef = ref.collection('mensajes').doc(m.id);
+      await db.runTransaction(async function (tx) {
+        const ya = await tx.get(msgRef);
+        if (ya.exists) return;   // Meta reintenta: no duplicar
+        const conv = await tx.get(ref);
+        tx.create(msgRef, { de: 'cliente', tipo: m.tipo, texto: m.texto || '', mediaId: m.mediaId, mime: m.mime, ts: m.ts, creadoEn: FieldValue.serverTimestamp() });
+        const base = {
+          telefono: m.de, nombreWA: m.nombre || '', ultimoMensajeCliente: m.ts, ultimoMensajeTs: m.ts,
+          ultimoTexto: (m.texto || '[' + m.tipo + ']').slice(0, 140), noLeidos: FieldValue.increment(1)
+        };
+        if (!conv.exists) Object.assign(base, { estado: 'AGENTE', agenteActivo: true, creadoEn: Date.now(), respuestasAgente: {} });
+        tx.set(ref, base, { merge: true });
+      });
+    }
+    res.status(200).send('ok');
+  } catch (e) {
+    logger.error('WhatsApp webhook', e);
+    res.status(500).send('error');
+  }
+});
+
+// Catálogo en memoria (5 min) para no leer todo Firestore en cada mensaje
+let catalogoCache = { en: 0, datos: null };
+async function catalogoActual() {
+  if (catalogoCache.datos && Date.now() - catalogoCache.en < 5 * 60 * 1000) return catalogoCache.datos;
+  const [ps, pv] = await Promise.all([db.collection('productos').get(), db.collection('precios_volumen').get()]);
+  const productos = {}; ps.forEach(function (d) { productos[d.id] = d.data(); });
+  const vol = {}; pv.forEach(function (d) { vol[d.id] = d.data(); });
+  catalogoCache = { en: Date.now(), datos: A.construirCatalogo(productos, vol) };
+  return catalogoCache.datos;
+}
+
+async function siguienteFolio() {
+  const q = await db.collection('cotizaciones').orderBy('folio', 'desc').limit(1).get();
+  return q.empty ? 1 : (Number(q.docs[0].data().folio) || 0) + 1;
+}
+
+async function llamarClaude(payload) {
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': String(ANTHROPIC_API_KEY.value() || '').trim(), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const txt = await r.text();
+  if (!r.ok) throw new Error('Claude ' + r.status + ': ' + txt.slice(0, 300));
+  return JSON.parse(txt);
+}
+
+// Herramientas reales del agente (conectadas a Firestore y Stripe)
+function herramientasReales(tel, conv, cfg, catalogo) {
+  return async function (nombre, input) {
+    if (nombre === 'buscar_producto') {
+      return { resultados: A.buscarEnCatalogo(catalogo, input.consulta, 8).map(function (c) { return { clave: c.clave, desc: c.desc, precio: c.precio1, escalas: c.escalas }; }) };
+    }
+    if (nombre === 'validar_cp') {
+      const cp = R.normCP(input.cp);
+      if (!cp) return { error: 'CP inválido: deben ser 5 dígitos' };
+      const zona = R.zonaCP(cp, cfg);
+      await convRef(tel).set({ cp: cp, zona: zona }, { merge: true });
+      return { cp: cp, zona: zona };
+    }
+    if (nombre === 'cotizar') {
+      return A.cotizar(input.items, input.cp || conv.cp, cfg, catalogo);
+    }
+    if (nombre === 'generar_link_pago') {
+      const modo = input.modo === 'recoge' ? 'recoge' : 'envio';
+      const q = A.cotizar(input.items, input.cp || conv.cp, cfg, catalogo);
+      if (!q.renglones.length) return { error: 'Ningún producto válido en la lista' };
+      if (q.noEncontrados.length) return { error: 'Claves sin precio en catálogo: ' + q.noEncontrados.join(', ') };
+      if (modo === 'envio') {
+        if (!q.cp) return { error: 'Falta el CP para envío' };
+        if (q.zona === 'REVISAR') return { error: 'Zona por confirmar: no se genera link con envío. Ofrece recoger o escala a Ivette.' };
+        if (q.zona === 'FUERA') return { error: 'CP fuera de zona: solo recolección en sucursal.' };
+      }
+      const rs = RAZONES_WA[cfg.rsVentasEnLinea] ? cfg.rsVentasEnLinea : 'JMG';
+      const folio = await siguienteFolio();
+      const cotDoc = {
+        folio: folio, fecha: new Date().toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City' }), timestamp: Date.now(),
+        cliente: String(input.nombre || conv.nombreWA || 'Cliente WhatsApp').slice(0, 80), clienteId: null,
+        clienteTel: R.tel10(tel), clienteDom: '',
+        rs: rs, rsNombre: RAZONES_WA[rs].nombre, rsRFC: RAZONES_WA[rs].rfc,
+        pago: 'stripe', terminal: null, tipoTarjeta: null, comisionEstimadaTexto: '', prob: 'alta',
+        notas: 'Cotizada por el agente de WhatsApp (Línea B)',
+        productos: q.renglones.map(function (r) { return { clave: r.clave, desc: r.desc, cant: r.cant, precio: r.precio, imp: r.imp }; }),
+        subtotal: q.materiales, descuento: 0, total: q.materiales, status: 'pendiente', creadoPor: 'Agente WhatsApp',
+        origenWA: { telefono: tel }, cpEntrega: q.cp || null, modoEntrega: modo
+      };
+      const ref = await db.collection('cotizaciones').add(cotDoc);
+      let link;
+      try {
+        link = await generarLinkPago({ cotizacionId: ref.id, modoEntrega: modo, cp: q.cp, creadoPor: 'agente-wa', cfg: cfg });
+      } catch (e) {
+        return { error: e.message || 'No se pudo generar el link' };
+      }
+      await convRef(tel).set({ cotizacionId: ref.id, folio: 'COT-' + String(folio).padStart(3, '0'), estado: 'LINK_ENVIADO', montoLink: link.monto, nombreCliente: cotDoc.cliente }, { merge: true });
+      return { url: link.url, folio: 'COT-' + String(folio).padStart(3, '0'), materiales: link.materiales, flete: link.flete, total: link.monto, modo: modo };
+    }
+    if (nombre === 'escalar_a_ivette') {
+      await convRef(tel).set({
+        estado: 'NECESITA_A_IVETTE', agenteActivo: false,
+        escalado: { motivo: String(input.motivo || '').slice(0, 300), resumen: String(input.resumen || '').slice(0, 2000), en: Date.now() }
+      }, { merge: true });
+      return { ok: true, indicacion: 'Avísale que mostrador le da atención prioritaria a primera hora y despídete amable. No sigas negociando.' };
+    }
+    return { error: 'Herramienta desconocida' };
+  };
+}
+const RAZONES_WA = {
+  JMG: { nombre: 'José Manuel Garín', rfc: 'GACM860923FB3' },
+  IZZ: { nombre: 'Itzayana Illesca', rfc: 'IEZI860901AW2' },
+  CEM: { nombre: 'Abastecedora Cemcoya', rfc: 'ACE230216MR0' }
+};
+
+// Cada mensaje del cliente: espera unos segundos (agrupa ráfagas), prepara fotos/audios y responde
+exports.waAlMensajeCliente = onDocumentCreated(
+  { document: 'wa_conversaciones/{tel}/mensajes/{id}', secrets: WA_SECRETOS, timeoutSeconds: 180, memory: '512MiB', retry: false },
+  async (event) => {
+    const msg = event.data && event.data.data();
+    if (!msg || msg.de !== 'cliente') return;
+    const tel = event.params.tel;
+    await new Promise(function (r) { setTimeout(r, Number(process.env.WA_ESPERA_MS || 5000)); });
+
+    // Solo el último mensaje de la ráfaga dispara la respuesta
+    const ultimos = await convRef(tel).collection('mensajes').orderBy('ts', 'desc').limit(15).get();
+    const ultimoCliente = ultimos.docs.find(function (d) { return d.data().de === 'cliente'; });
+    if (!ultimoCliente || ultimoCliente.id !== event.params.id) return;
+
+    const cfg = await leerConfig();
+    const w = waCfg(cfg);
+    const convSnap = await convRef(tel).get();
+    const conv = convSnap.exists ? convSnap.data() : {};
+    if (!w.agenteActivo || conv.agenteActivo === false) return;   // apagado global o pausado por un humano
+    const hoy = hoyMX();
+    const respHoy = (conv.respuestasAgente && conv.respuestasAgente[hoy]) || 0;
+    if (respHoy >= A.MAX_RESPUESTAS_POR_DIA) {
+      await convRef(tel).set({ estado: 'NECESITA_A_IVETTE', agenteActivo: false, escalado: { motivo: 'Tope diario de respuestas del agente', resumen: '', en: Date.now() } }, { merge: true });
+      return;
+    }
+
+    const wa = clienteWA(cfg);
+    const histSnap = await convRef(tel).collection('mensajes').orderBy('ts', 'asc').limitToLast(40).get();
+    const historial = histSnap.docs.map(function (d) { return Object.assign({ _id: d.id, _ref: d.ref }, d.data()); });
+
+    // Fotos y audios del cliente que todavía no se contestan
+    let iSinResp = historial.length;
+    while (iSinResp > 0 && historial[iSinResp - 1].de === 'cliente') iSinResp--;
+    for (let i = iSinResp; i < historial.length; i++) {
+      const m = historial[i];
+      try {
+        if (m.tipo === 'image' && m.mediaId) {
+          const f = await wa.descargarMedia(m.mediaId);
+          m.imagenBase64 = f.buffer.toString('base64'); m.mime = f.mime;
+        } else if (m.tipo === 'audio' && m.mediaId && !m.transcripcion) {
+          const f = await wa.descargarMedia(m.mediaId);
+          m.transcripcion = await WA.transcribirAudio(f.buffer, f.mime, String(OPENAI_API_KEY.value() || '').trim());
+          await m._ref.update({ transcripcion: m.transcripcion });
+        }
+      } catch (e) { logger.warn('Media ' + m._id, e.message); }
+    }
+    await wa.marcarLeido(event.params.id);
+
+    try {
+      const catalogo = await catalogoActual();
+      const r = await A.correrAgente({
+        modelo: w.modelo, sistema: A.promptSistema(cfg, catalogo), mensajes: A.historialAMensajes(historial),
+        llamarClaude: llamarClaude, ejecutar: herramientasReales(tel, conv, cfg, catalogo)
+      });
+      if (!r.texto) return;
+      // Si mientras pensaba alguien de mostrador tomó la conversación, no se manda nada
+      const ahora = (await convRef(tel).get()).data() || {};
+      const escalo = r.acciones.some(function (a) { return a.herramienta === 'escalar_a_ivette'; });
+      if (ahora.agenteActivo === false && !escalo) return;
+      const waId = await wa.enviarTexto(tel, r.texto);
+      const ts = Date.now();
+      await convRef(tel).collection('mensajes').doc(waId || ('agente_' + ts)).set({
+        de: 'agente', tipo: 'text', texto: r.texto, ts: ts, acciones: r.acciones.map(function (a) { return a.herramienta; }), uso: r.uso || null
+      });
+      const upd = { ultimoTexto: r.texto.slice(0, 140), ultimoMensajeTs: ts };
+      upd['respuestasAgente.' + hoy] = FieldValue.increment(1);
+      await convRef(tel).update(upd);
+    } catch (e) {
+      logger.error('Agente WA ' + tel, e);
+      await convRef(tel).set({ estado: 'NECESITA_A_IVETTE', agenteActivo: false, escalado: { motivo: 'Error del agente: ' + String(e.message || e).slice(0, 200), resumen: '', en: Date.now() } }, { merge: true });
+    }
+  });
+
+// Mensaje manual desde la bandeja del CRM: pausa al agente en esa conversación
+exports.enviarMensajeWhatsApp = onCall({ secrets: [WHATSAPP_TOKEN] }, async (request) => {
+  const tok = (request.auth && request.auth.token) || {};
+  const proveedor = tok.firebase && tok.firebase.sign_in_provider;
+  if (proveedor !== 'password' || R.STAFF.indexOf(tok.email) === -1) throw new HttpsError('permission-denied', 'Solo el personal del CRM');
+  const data = request.data || {};
+  const tel = String(data.telefono || '').replace(/\D/g, '');
+  const texto = String(data.texto || '').trim();
+  if (!tel || !texto) throw new HttpsError('invalid-argument', 'Falta teléfono o texto');
+  const snap = await convRef(tel).get();
+  if (!snap.exists) throw new HttpsError('not-found', 'No existe esa conversación');
+  if (WA.ventanaRestanteMs(snap.data().ultimoMensajeCliente) <= 0) {
+    throw new HttpsError('failed-precondition', 'Ya pasaron 24 h desde el último mensaje del cliente: escríbele desde la Línea A');
+  }
+  const cfg = await leerConfig();
+  let waId;
+  try { waId = await clienteWA(cfg).enviarTexto(tel, texto); }
+  catch (e) { throw new HttpsError('unavailable', 'WhatsApp no aceptó el mensaje: ' + e.message); }
+  const ts = Date.now();
+  await convRef(tel).collection('mensajes').doc(waId || ('humano_' + ts)).set({ de: 'humano', tipo: 'text', texto: texto, ts: ts, autor: tok.email, autorNombre: String(data.autorNombre || '').slice(0, 40) });
+  await convRef(tel).update({ agenteActivo: false, estado: 'PAUSADO', ultimoTexto: texto.slice(0, 140), ultimoMensajeTs: ts, noLeidos: 0, atendidoPor: tok.email });
+  return { ok: true };
 });
