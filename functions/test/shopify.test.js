@@ -100,3 +100,18 @@ test('variantePorSku filtra coincidencia exacta y archivados', async () => {
   assert.strictEqual(r.length, 1);
   assert.strictEqual(r[0].price, '80');
 });
+
+test('precioMenudeo usa la escala de 1 pieza y si no la ficha', () => {
+  const pv = { escalas: [{ desde: 20, hasta: 9999, precio: 63 }, { desde: 1, hasta: 19, precio: 90 }] };
+  assert.strictEqual(SH.precioMenudeo({ precio: 0 }, pv), 90);
+  assert.strictEqual(SH.precioMenudeo({ precio: 140 }, null), 140);
+  assert.strictEqual(SH.precioMenudeo({ precio: 140 }, { escalas: [{ desde: 1, hasta: 9999, precio: 0 }] }), 140);
+  assert.strictEqual(SH.precioMenudeo(null, null), 0);
+});
+
+test('compararCatalogo toma precio de precios_volumen', () => {
+  const f = SH.compararCatalogo([variante('200216', 100, 5)], { '200216': { precio: 0, existencia: 5 } }, LOC, {},
+    { '200216': { escalas: [{ desde: 1, hasta: 19, precio: 90 }] } });
+  assert.strictEqual(f[0].precioCRM, 90);
+  assert.strictEqual(f[0].cambiaPrecio, true);
+});

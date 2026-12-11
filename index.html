@@ -16658,7 +16658,7 @@ function shRender() {
         '<td style="padding:6px;font-family:monospace;">' + shEsc(f.sku) + '</td>' +
         '<td>' + shEsc(f.titulo) + (sin ? ' <i>(clave no existe en CRM)</i>' : '') + '</td>' +
         '<td style="text-align:right;">' + shMoneda(f.precioShopify) + '</td>' +
-        '<td style="text-align:right;' + (f.cambiaPrecio ? 'font-weight:700;color:#D97706;' : '') + '">' + (sin ? '—' : shMoneda(f.precioCRM)) + '</td>' +
+        '<td style="text-align:right;' + (f.cambiaPrecio ? 'font-weight:700;color:#D97706;' : '') + '">' + (sin ? '—' : (f.precioCRM > 0 ? shMoneda(f.precioCRM) : '<span style="color:#999;">sin precio</span>')) + '</td>' +
         '<td style="text-align:right;">' + (f.disponibleShopify == null ? '—' : f.disponibleShopify) + '</td>' +
         '<td style="text-align:right;' + (f.cambiaExistencia ? 'font-weight:700;color:#D97706;' : '') + '">' + (sin ? '—' : f.existenciaCRM) + '</td></tr>';
     });
