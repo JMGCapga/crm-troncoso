@@ -2300,13 +2300,49 @@ const POLITICAS_ENTREGA =
   '• El costo de flete se confirma antes de surtir\n'+
   '• Cancelaciones sin cargo hasta 2 hrs antes de la entrega';
 
+// ════ VIGENCIA DE LA COTIZACIÓN: 15 días; acero y cemento, 2 días ════
+var VIGENCIA_COTIZACION_DIAS = 15;
+var VIGENCIA_ACERO_CEMENTO_DIAS = 2;
+// Acero = toda la familia "ACERO, VARILLA, MALLAS Y CLAVOS" (serie 300). Cemento = productos cuyo nombre empieza con CEMENTO
+// (no cuenta "color para cemento" ni "impermeabilizante cementoso"). Un renglón escrito a mano, sin producto del catálogo,
+// se reconoce por su nombre con una lista concreta: varilla (no roscada), alambrón, alambre recocido, armex, clavo, anillos con
+// medida, registro, tapa de cisterna, escalerilla y malla (no malla sombra / mosquitero / seguridad / cinta).
+function productoEsAceroOCemento(item) {
+  var prod = (item && item.clave) ? productosIndex[item.clave] : null;
+  var fam = normalizar((prod && prod.familia) || (item && item.familia) || '');
+  if(fam.indexOf('acero') === 0 || (prod && String(prod.serie) === '300')) return true;
+  var desc = normalizar((item && item.desc) || (prod && prod.descripcion) || '');
+  if(/^cemento( |$)/.test(desc)) return true;
+  if(!prod) {
+    if(/(^| )malla( |$)/.test(desc) && !/(sombra|mosquitero|seguridad|cinta|ciclon|plastic|fibra)/.test(desc)) return true;
+    if(/(^| )(varilla|alambron|armex|clavo|clavos|registro|registros|escalerilla|cisterna)( |$)/.test(desc) && !/roscada/.test(desc)) return true;
+    if(/alambre recocido/.test(desc) || /(^| )anillos? \d/.test(desc)) return true;
+  }
+  return false;
+}
+// {texto, marcas[]}: marcas[i] = true si el renglón i es de acero o cemento
+function vigenciaCotizacion(cot) {
+  var items = (cot && cot.productos) || [];
+  var marcas = items.map(productoEsAceroOCemento);
+  var hayAC = marcas.some(function(m){ return m; });
+  var hayOtros = marcas.some(function(m){ return !m; });
+  var desde = ' a partir de la fecha de esta cotización';
+  var texto;
+  if(!hayAC) texto = VIGENCIA_COTIZACION_DIAS + ' días' + desde + '.';
+  else if(!hayOtros) texto = VIGENCIA_ACERO_CEMENTO_DIAS + ' días' + desde + ' (acero y cemento).';
+  else texto = VIGENCIA_COTIZACION_DIAS + ' días' + desde + '; en acero y cemento, ' + VIGENCIA_ACERO_CEMENTO_DIAS + ' días.';
+  return { texto: texto, marcas: marcas, mixta: hayAC && hayOtros };
+}
+
 // Cotización "rápida": es el mensaje de WhatsApp que se le manda al cliente. Formal y con precio unitario por renglón.
 function mensajeCotizacionWA(cot) {
-  var lineas = (cot.productos || []).map(function(p){
+  var vig = vigenciaCotizacion(cot);
+  var lineas = (cot.productos || []).map(function(p, i){
     var cant = parseFloat(p.cant) || 0;
     var precio = parseFloat(p.precio) || 0;
     var imp = (p.imp !== undefined && p.imp !== null) ? (parseFloat(p.imp) || 0) : cant * precio;
-    return '• ' + p.cant + ' × ' + p.desc + '\n    ' + fmtMoney(precio) + ' c/u  →  ' + fmtMoney(imp);
+    return '• ' + p.cant + ' × ' + p.desc + '\n    ' + fmtMoney(precio) + ' c/u  →  ' + fmtMoney(imp) +
+      (vig.mixta && vig.marcas[i] ? '\n    ⏱ Vigencia: ' + VIGENCIA_ACERO_CEMENTO_DIAS + ' días' : '');
   }).join('\n');
   var sub = (cot.subtotal !== undefined && cot.subtotal !== null) ? (parseFloat(cot.subtotal) || 0) : (parseFloat(cot.total) || 0);
   var descPct = parseFloat(cot.descuento) || 0;
@@ -2323,6 +2359,7 @@ function mensajeCotizacionWA(cot) {
     'Estimado(a) ' + (nombre ? '*' + nombre + '*' : 'cliente') + ', con gusto le enviamos la cotización solicitada:\n\n' +
     '📦 *Detalle:*\n' + lineas + '\n\n' +
     totales + '\n\n' +
+    '🕒 *Vigencia:* ' + vig.texto + '\n' +
     'Para confirmar su pedido responda *SÍ*.\n' +
     '\n' + POLITICAS_ENTREGA + '\n\n' +
     '📞 5555906802 / 5591800148\n' +
@@ -5160,15 +5197,16 @@ function escHtmlCot(s) {
 }
 function imprimirCotizacionFormal(cot) {
   if(!cot) return;
+  var vig = vigenciaCotizacion(cot);
   var rsCod = cot.rs || 'JMG';
   var cfg = getConfigImpresion('nv_' + rsCod.toLowerCase());
   var rs = RAZONES[rsCod] || RAZONES.JMG;
   var folio = 'COT-' + String(cot.folio).padStart(3,'0');
-  var filas = (cot.productos || []).map(function(p){
+  var filas = (cot.productos || []).map(function(p, i){
     var cant = parseFloat(p.cant) || 0;
     var precio = parseFloat(p.precio) || 0;
     var imp = (p.imp !== undefined && p.imp !== null) ? (parseFloat(p.imp) || 0) : cant * precio;
-    return '<tr><td class="c">' + escHtmlCot(p.cant) + '</td><td>' + escHtmlCot(p.desc) + '</td><td class="r">' + fmtMoney(precio) + '</td><td class="r">' + fmtMoney(imp) + '</td></tr>';
+    return '<tr><td class="c">' + escHtmlCot(p.cant) + '</td><td>' + escHtmlCot(p.desc) + (vig.mixta && vig.marcas[i] ? '<div class="vr">Vigencia de este renglón: ' + VIGENCIA_ACERO_CEMENTO_DIAS + ' días</div>' : '') + '</td><td class="r">' + fmtMoney(precio) + '</td><td class="r">' + fmtMoney(imp) + '</td></tr>';
   }).join('');
   var sub = (cot.subtotal !== undefined && cot.subtotal !== null) ? (parseFloat(cot.subtotal) || 0) : (parseFloat(cot.total) || 0);
   var descPct = parseFloat(cot.descuento) || 0;
@@ -5202,6 +5240,7 @@ function imprimirCotizacionFormal(cot) {
     'table.tots{margin-left:auto;min-width:230px;border-collapse:collapse;margin-bottom:14px;}' +
     'table.tots td{padding:4px 8px;font-size:10pt;}table.tots tr.tot td{font-size:13pt;font-weight:700;border-top:2px solid #1A1A1A;}' +
     '.notas{font-size:9.5pt;margin-bottom:12px;}' +
+    '.vig{font-size:10pt;background:#FFF4E5;border-left:4px solid #E8500A;padding:7px 10px;margin-bottom:12px;}.vr{font-size:8pt;color:#B45309;margin-top:2px;}' +
     '.pol{font-size:8.5pt;color:#444;border-top:1px solid #D8D0C8;padding-top:8px;}.pol b{font-size:9pt;}.pol ul{margin:4px 0 0 16px;padding:0;}' +
     '.firma{display:flex;justify-content:space-between;margin-top:34px;font-size:9pt;}' +
     '.firma div{width:46%;border-top:1px solid #777;text-align:center;padding-top:4px;color:#555;}' +
@@ -5217,6 +5256,7 @@ function imprimirCotizacionFormal(cot) {
       '<div><b>Dirección de entrega</b>' + escHtmlCot(cot.clienteDom || '—') + '</div></div>' +
     '<table class="det"><thead><tr><th class="c" style="width:60px;">Cant.</th><th>Descripción</th><th class="r" style="width:95px;">Precio unitario</th><th class="r" style="width:95px;">Importe</th></tr></thead><tbody>' + filas + '</tbody></table>' +
     '<table class="tots"><tbody>' + filasTotales + '</tbody></table>' +
+    '<div class="vig"><b>Vigencia:</b> ' + escHtmlCot(vig.texto) + '</div>' +
     (cot.notas ? '<div class="notas"><b>Observaciones:</b> ' + escHtmlCot(cot.notas) + '</div>' : '') +
     '<div class="pol"><b>Condiciones</b><ul>' + politicas + '</ul></div>' +
     '<div class="firma"><div>Aceptada por (nombre y firma)</div><div>' + escHtmlCot(cfg.nombreComercial || 'Materiales Troncoso') + '</div></div>' +
