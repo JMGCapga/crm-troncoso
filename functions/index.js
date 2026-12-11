@@ -9,7 +9,7 @@
 //   firebase functions:secrets:set SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET (Fase 3)
 
 const { onRequest, onCall, HttpsError } = require('firebase-functions/https');
-const { onDocumentUpdated } = require('firebase-functions/firestore');
+const { onDocumentUpdated, onDocumentWritten } = require('firebase-functions/firestore');
 const { defineSecret } = require('firebase-functions/params');
 const { setGlobalOptions, logger } = require('firebase-functions');
 const { initializeApp } = require('firebase-admin/app');
@@ -304,7 +304,15 @@ exports.shopifyAlCambiarProducto = onDocumentUpdated(
 
     const sc = syncCfg(await leerConfig());
     if (!sc.activo) return;
-    const cambioPrecio = sc.precios && Number(antes.precio) !== Number(despues.precio) && Number(despues.precio) > 0;
+    // Si el producto tiene escalas de volumen, su precio vive en precios_volumen (otro trigger)
+    let precioNuevo = 0;
+    if (sc.precios && Number(antes.precio) !== Number(despues.precio)) {
+      const pvSnap = await db.collection('precios_volumen').doc(clave).get();
+      precioNuevo = SH.precioMenudeo(despues, pvSnap.exists ? pvSnap.data() : null);
+      const precioAntes = SH.precioMenudeo(antes, pvSnap.exists ? pvSnap.data() : null);
+      if (precioNuevo === precioAntes) precioNuevo = 0;
+    }
+    const cambioPrecio = precioNuevo > 0;
     const cambioExist = sc.existencias && despues.tipo !== 'servicio' &&
       SH.cantidadShopify(antes.existencia) !== SH.cantidadShopify(despues.existencia);
     if (!cambioPrecio && !cambioExist) return;
@@ -316,7 +324,7 @@ exports.shopifyAlCambiarProducto = onDocumentUpdated(
       const loc = cambioExist ? await sh.ubicacionPrincipal() : null;
       const hechos = [];
       for (const v of vars) {
-        if (cambioPrecio) { await sh.fijarPrecio(v.product.id, v.id, despues.precio); hechos.push('precio ' + v.price + '→' + despues.precio); }
+        if (cambioPrecio) { await sh.fijarPrecio(v.product.id, v.id, precioNuevo); hechos.push('precio ' + v.price + '→' + precioNuevo); }
         if (cambioExist && v.inventoryItem && v.inventoryItem.tracked) {
           const cant = SH.cantidadShopify(despues.existencia);
           await sh.fijarExistencias([{ inventoryItemId: v.inventoryItem.id, cantidad: cant }], loc.id, 'producto-' + clave);
@@ -328,6 +336,31 @@ exports.shopifyAlCambiarProducto = onDocumentUpdated(
     } catch (e) {
       logger.error('Shopify sync ' + clave, e);
       await bitacoraSync({ clave: clave, origen: 'automatico', ok: false, error: String(e.message || e).slice(0, 500) });
+    }
+  });
+
+// Automático: cambio en las escalas de precio por volumen (precio de 1 pieza)
+exports.shopifyAlCambiarPrecioVolumen = onDocumentWritten(
+  { document: 'precios_volumen/{clave}', secrets: [SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET], retry: false },
+  async (event) => {
+    const clave = event.params.clave;
+    if (!/^\d{6}$/.test(clave)) return;
+    const sc = syncCfg(await leerConfig());
+    if (!sc.activo || !sc.precios) return;
+    const prodSnap = await db.collection('productos').doc(clave).get();
+    const prod = prodSnap.exists ? prodSnap.data() : null;
+    const antes = event.data.before.exists ? event.data.before.data() : null;
+    const despues = event.data.after.exists ? event.data.after.data() : null;
+    const pNuevo = SH.precioMenudeo(prod, despues);
+    if (!(pNuevo > 0) || pNuevo === SH.precioMenudeo(prod, antes)) return;
+    try {
+      const sh = clienteShopify();
+      const vars = await sh.variantePorSku(clave);
+      for (const v of vars) await sh.fijarPrecio(v.product.id, v.id, pNuevo);
+      if (vars.length) await bitacoraSync({ clave: clave, origen: 'automatico-volumen', ok: true, detalle: 'precio →' + pNuevo });
+    } catch (e) {
+      logger.error('Shopify precio volumen ' + clave, e);
+      await bitacoraSync({ clave: clave, origen: 'automatico-volumen', ok: false, error: String(e.message || e).slice(0, 500) });
     }
   });
 
@@ -356,7 +389,11 @@ exports.sincronizarShopify = onCall({ secrets: [SHOPIFY_CLIENT_ID, SHOPIFY_CLIEN
   const snap = await db.collection('productos').get();
   snap.forEach(function (d) { productos[d.id] = d.data(); });
 
-  const filas = SH.compararCatalogo(variantes, productos, loc.id, opciones);
+  const preciosVol = {};
+  const pvSnap = await db.collection('precios_volumen').get();
+  pvSnap.forEach(function (d) { preciosVol[d.id] = d.data(); });
+
+  const filas = SH.compararCatalogo(variantes, productos, loc.id, opciones, preciosVol);
   const resumen = {
     total: filas.length,
     iguales: filas.filter(function (f) { return f.estado === 'IGUAL'; }).length,

@@ -126,8 +126,23 @@ function disponibleEn(variante, locationId) {
   return q ? q.quantity : null;
 }
 
+// Precio de menudeo (1 pieza) en el CRM: la escala de volumen que cubre 1 unidad; si no hay escalas,
+// el precio capturado en la ficha del producto. 0 = sin precio (no se manda a Shopify).
+function precioMenudeo(producto, precioVol) {
+  const escalas = (precioVol && Array.isArray(precioVol.escalas)) ? precioVol.escalas.slice() : [];
+  if (escalas.length) {
+    escalas.sort(function (a, b) { return (Number(a.desde) || 0) - (Number(b.desde) || 0); });
+    const e = escalas.find(function (x) { return (Number(x.desde) || 0) <= 1 && (x.hasta == null || Number(x.hasta) >= 1); }) || escalas[0];
+    const pe = Number(e && e.precio) || 0;
+    if (pe > 0) return pe;
+  }
+  return Number(producto && producto.precio) || 0;
+}
+
 // Compara CRM vs Shopify. productos: { clave: {precio, existencia, activo, tipo, descripcion} }
-function compararCatalogo(variantes, productos, locationId, opciones) {
+// preciosVol: { clave: {escalas:[{desde,hasta,precio}]} } (colección precios_volumen)
+function compararCatalogo(variantes, productos, locationId, opciones, preciosVol) {
+  const pv = preciosVol || {};
   const op = Object.assign({ precios: true, existencias: true }, opciones || {});
   const filas = [];
   variantes.forEach(function (v) {
@@ -143,7 +158,7 @@ function compararCatalogo(variantes, productos, locationId, opciones) {
     };
     if (!p) { fila.estado = 'SIN_CRM'; filas.push(fila); return; }
     fila.descripcionCRM = p.descripcion || '';
-    fila.precioCRM = Number(p.precio) || 0;
+    fila.precioCRM = precioMenudeo(p, pv[sku]);
     fila.existenciaCRM = Number(p.existencia) || 0;
     fila.cantidadCRM = cantidadShopify(p.existencia);
     fila.cambiaPrecio = op.precios && fila.precioCRM > 0 && Math.abs(fila.precioCRM - fila.precioShopify) >= 0.005;
@@ -154,4 +169,4 @@ function compararCatalogo(variantes, productos, locationId, opciones) {
   return filas;
 }
 
-module.exports = { crearCliente, obtenerToken, limpiarCache, cantidadShopify, disponibleEn, compararCatalogo, TIENDA, VERSION };
+module.exports = { crearCliente, obtenerToken, limpiarCache, cantidadShopify, disponibleEn, compararCatalogo, precioMenudeo, TIENDA, VERSION };
