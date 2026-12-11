@@ -152,6 +152,13 @@ exports.webhookStripe = onRequest({ secrets: [STRIPE_SECRET_KEY, STRIPE_WEBHOOK_
         await registrarEvento('stripe_' + event.id, { fuente: 'stripe', tipo: event.type, externalId: session.id, procesado: false, nota: 'esperando pago (' + session.payment_status + ')' });
         res.status(200).send('ok'); return;
       }
+      // Solo pagos de links del CRM (cotización con pagoOnline). Cualquier otro cobro de la cuenta
+      // (Shopify u otro checkout) se ignora para no duplicar alertas.
+      const cotDocCheck = await buscarCotizacionDeSesion(session);
+      if (!cotDocCheck) {
+        await registrarEvento('stripe_' + event.id, { fuente: 'stripe', tipo: event.type, externalId: session.id, procesado: false, nota: 'ignorado: no es un link del CRM' });
+        res.status(200).send('ok'); return;
+      }
       const r = await procesarSesionPagada(stripe, session);
       await registrarEvento('stripe_' + event.id, { fuente: 'stripe', tipo: event.type, externalId: session.id, folio: r.pedido.folioExterno, procesado: true, duplicado: !r.nuevo });
     } else if (event.type === 'checkout.session.async_payment_failed') {
