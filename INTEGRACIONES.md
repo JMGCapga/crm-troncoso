@@ -67,3 +67,28 @@
 - `firebase functions:delete webhookShopify webhookStripe crearLinkPagoStripe`
 - Firestore → Reglas → Historial → restaurar.
 - El CRM sin las funciones sigue funcionando igual: solo no aparecen pedidos en línea.
+
+## Fase 3 — CRM → Shopify (precios y existencias)
+
+**Regla:** el CRM manda. Cada producto de Shopify cuyo **SKU = clave del CRM** recibe el `precio` y la `existencia` del CRM. Lo que no tenga SKU, o cuyo SKU no exista en el CRM, no se toca. Los productos archivados en Shopify tampoco.
+
+| Pieza | Qué hace |
+|---|---|
+| `shopifyAlCambiarProducto` | Trigger en `productos/{clave}`: si cambió el precio o la existencia (entera), lo copia a Shopify. Solo si `config_integraciones/general.shopifySync.activo = true`. |
+| `sincronizarShopify` | La llama el CRM (Inventario → 🛒 Shopify), solo Director/Gerencia. `revisar` compara todo sin tocar nada; `aplicar` manda las diferencias. |
+| `shopify_sync` | Bitácora de cada envío (ok / error). |
+
+- Existencias: Shopify solo acepta enteros; se manda la parte entera (12.9 → 12). Negativos se respetan.
+- En Shopify todos los productos tienen **Seguir vendiendo cuando se agote**, así que un 0 nunca bloquea una venta.
+- Si Shopify vende algo antes de que la NV se cierre en el CRM, el siguiente cambio de existencia en el CRM vuelve a dejar el número del CRM.
+
+### Acceso a Shopify (desde 2026)
+
+Ya no existen los tokens fijos de "Desarrollar apps". Se usa una app del **Dev Dashboard** de la misma organización y el *client credentials grant* (token de 24 h que la función renueva sola).
+
+1. Shopify admin → Configuración → Apps → Desarrollar apps → **Crear app en el Dev Dashboard** → nombre `CRM Troncoso`.
+2. Versión de la app → permisos de Admin API: `read_products`, `write_products`, `read_inventory`, `write_inventory`, `read_locations`. Publicar versión.
+3. Instalar la app en la tienda `materialestroncoso`.
+4. Settings de la app → copiar **Client ID** y **Client secret**.
+5. Cloud Shell: `bash despliegue/shopify-app.sh` (pega cada uno; no se ven) y luego `bash despliegue/fase3-publicar.sh`.
+6. CRM → Inventario → 🛒 Shopify → **Revisar diferencias** → **Aplicar** → encender **Sincronización automática**.

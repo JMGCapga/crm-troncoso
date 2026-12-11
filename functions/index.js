@@ -6,8 +6,10 @@
 //   firebase functions:secrets:set STRIPE_SECRET_KEY
 //   firebase functions:secrets:set STRIPE_WEBHOOK_SECRET
 //   firebase functions:secrets:set SHOPIFY_WEBHOOK_SECRET
+//   firebase functions:secrets:set SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET (Fase 3)
 
 const { onRequest, onCall, HttpsError } = require('firebase-functions/https');
+const { onDocumentUpdated } = require('firebase-functions/firestore');
 const { defineSecret } = require('firebase-functions/params');
 const { setGlobalOptions, logger } = require('firebase-functions');
 const { initializeApp } = require('firebase-admin/app');
@@ -15,6 +17,7 @@ const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const Stripe = require('stripe');
 const R = require('./lib/reglas');
 const { firmaShopifyValida } = require('./lib/firmas');
+const SH = require('./lib/shopify');
 
 initializeApp();
 const db = getFirestore();
@@ -23,6 +26,8 @@ setGlobalOptions({ region: 'us-central1', maxInstances: 5 });
 const STRIPE_SECRET_KEY = defineSecret('STRIPE_SECRET_KEY');
 const STRIPE_WEBHOOK_SECRET = defineSecret('STRIPE_WEBHOOK_SECRET');
 const SHOPIFY_WEBHOOK_SECRET = defineSecret('SHOPIFY_WEBHOOK_SECRET');
+const SHOPIFY_CLIENT_ID = defineSecret('SHOPIFY_CLIENT_ID');
+const SHOPIFY_CLIENT_SECRET = defineSecret('SHOPIFY_CLIENT_SECRET');
 
 async function leerConfig() {
   const snap = await db.collection('config_integraciones').doc('general').get();
@@ -265,4 +270,126 @@ exports.crearLinkPagoStripe = onCall({ secrets: [STRIPE_SECRET_KEY] }, async (re
   });
 
   return { url: link.url, monto: cobro.total, flete: cobro.flete, materiales: cobro.materiales, envioGratis: cobro.envioGratis, faltaParaEnvioGratis: cobro.faltaParaEnvioGratis, zona: zona, reutilizado: false };
+});
+
+
+// ════════════════════════════════════════════════════════════
+// FASE 3 — CRM → Shopify (precio y existencias por SKU = clave)
+// El CRM es la fuente de verdad. Solo se tocan variantes cuyo SKU es una clave del CRM.
+// Se enciende/apaga en config_integraciones/general.shopifySync = { activo, precios, existencias }
+// ════════════════════════════════════════════════════════════
+const ADMIN = ['josemanuel@troncoso-crm.com', 'viridiana@troncoso-crm.com'];
+
+function syncCfg(cfg) {
+  return Object.assign({ activo: false, precios: true, existencias: true }, cfg.shopifySync || {});
+}
+
+function clienteShopify() {
+  return SH.crearCliente(String(SHOPIFY_CLIENT_ID.value() || '').trim(), String(SHOPIFY_CLIENT_SECRET.value() || '').trim());
+}
+
+async function bitacoraSync(datos) {
+  try { await db.collection('shopify_sync').add(Object.assign({ en: FieldValue.serverTimestamp(), ts: Date.now() }, datos)); }
+  catch (e) { logger.warn('bitácora shopify_sync', e.message); }
+}
+
+// Automático: cada que cambia precio o existencia de un producto del CRM
+exports.shopifyAlCambiarProducto = onDocumentUpdated(
+  { document: 'productos/{clave}', secrets: [SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET], retry: false },
+  async (event) => {
+    const antes = event.data.before.data() || {};
+    const despues = event.data.after.data() || {};
+    const clave = event.params.clave;
+    if (!/^\d{6}$/.test(clave)) return;
+
+    const sc = syncCfg(await leerConfig());
+    if (!sc.activo) return;
+    const cambioPrecio = sc.precios && Number(antes.precio) !== Number(despues.precio) && Number(despues.precio) > 0;
+    const cambioExist = sc.existencias && despues.tipo !== 'servicio' &&
+      SH.cantidadShopify(antes.existencia) !== SH.cantidadShopify(despues.existencia);
+    if (!cambioPrecio && !cambioExist) return;
+
+    try {
+      const sh = clienteShopify();
+      const vars = await sh.variantePorSku(clave);
+      if (!vars.length) return; // no se vende en línea
+      const loc = cambioExist ? await sh.ubicacionPrincipal() : null;
+      const hechos = [];
+      for (const v of vars) {
+        if (cambioPrecio) { await sh.fijarPrecio(v.product.id, v.id, despues.precio); hechos.push('precio ' + v.price + '→' + despues.precio); }
+        if (cambioExist && v.inventoryItem && v.inventoryItem.tracked) {
+          const cant = SH.cantidadShopify(despues.existencia);
+          await sh.fijarExistencias([{ inventoryItemId: v.inventoryItem.id, cantidad: cant }], loc.id, 'producto-' + clave);
+          hechos.push('existencia →' + cant);
+        }
+      }
+      if (hechos.length) await bitacoraSync({ clave: clave, origen: 'automatico', ok: true, detalle: hechos.join(', ') });
+      logger.info('Shopify sync', clave, hechos.join(', '));
+    } catch (e) {
+      logger.error('Shopify sync ' + clave, e);
+      await bitacoraSync({ clave: clave, origen: 'automatico', ok: false, error: String(e.message || e).slice(0, 500) });
+    }
+  });
+
+// Manual (Director/Gerencia): revisar diferencias o aplicar todo de golpe
+exports.sincronizarShopify = onCall({ secrets: [SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET], timeoutSeconds: 300 }, async (request) => {
+  const tok = (request.auth && request.auth.token) || {};
+  const proveedor = tok.firebase && tok.firebase.sign_in_provider;
+  if (proveedor !== 'password' || ADMIN.indexOf(tok.email) === -1) {
+    throw new HttpsError('permission-denied', 'Solo Director o Gerencia');
+  }
+  const data = request.data || {};
+  const aplicar = data.modo === 'aplicar';
+  const opciones = { precios: data.precios !== false, existencias: data.existencias !== false };
+
+  let sh, variantes, loc;
+  try {
+    sh = clienteShopify();
+    loc = await sh.ubicacionPrincipal();
+    variantes = await sh.listarVariantes();
+  } catch (e) {
+    logger.error('Shopify lectura', e);
+    throw new HttpsError('unavailable', 'No pude leer Shopify: ' + (e.message || e));
+  }
+
+  const productos = {};
+  const snap = await db.collection('productos').get();
+  snap.forEach(function (d) { productos[d.id] = d.data(); });
+
+  const filas = SH.compararCatalogo(variantes, productos, loc.id, opciones);
+  const resumen = {
+    total: filas.length,
+    iguales: filas.filter(function (f) { return f.estado === 'IGUAL'; }).length,
+    diferentes: filas.filter(function (f) { return f.estado === 'DIFERENTE'; }).length,
+    sinCRM: filas.filter(function (f) { return f.estado === 'SIN_CRM'; }).length,
+    sucursal: loc.name
+  };
+
+  const errores = [];
+  if (aplicar) {
+    for (const f of filas) {
+      if (!f.cambiaPrecio) continue;
+      try { await sh.fijarPrecio(f.productId, f.variantId, f.precioCRM); }
+      catch (e) { errores.push(f.sku + ': ' + e.message); }
+    }
+    const lista = filas.filter(function (f) { return f.cambiaExistencia; })
+      .map(function (f) { return { inventoryItemId: f.inventoryItemId, cantidad: f.cantidadCRM }; });
+    for (let i = 0; i < lista.length; i += 50) {
+      try { await sh.fijarExistencias(lista.slice(i, i + 50), loc.id, 'sync-manual-' + Date.now()); }
+      catch (e) { errores.push('existencias: ' + e.message); }
+    }
+    await bitacoraSync({ origen: 'manual', por: tok.email, ok: !errores.length, resumen: resumen, errores: errores.slice(0, 20) });
+  }
+
+  return {
+    aplicado: aplicar, resumen: resumen, errores: errores,
+    filas: filas.map(function (f) {
+      return {
+        sku: f.sku, titulo: f.titulo, estado: f.estado, descripcionCRM: f.descripcionCRM || '',
+        precioShopify: f.precioShopify, precioCRM: f.precioCRM == null ? null : f.precioCRM,
+        disponibleShopify: f.disponibleShopify, existenciaCRM: f.existenciaCRM == null ? null : f.existenciaCRM,
+        cambiaPrecio: !!f.cambiaPrecio, cambiaExistencia: !!f.cambiaExistencia
+      };
+    })
+  };
 });
