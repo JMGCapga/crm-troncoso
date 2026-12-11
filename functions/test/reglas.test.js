@@ -14,10 +14,14 @@ test('CP: normaliza y clasifica zona de entrega', () => {
   // 🟢 cubiertas
   for (const cp of ['08400', '03100', '04000', '06700', '09000', '13000', '15900', '11850', '11800']) assert.strictEqual(R.zonaCP(cp, base), 'CUBIERTA', cp);
   // 🟡 revisar (alcaldías parciales)
-  for (const cp of ['01000', '07050', '11560', '14000', '16000', '57500']) assert.strictEqual(R.zonaCP(cp, base), 'REVISAR', cp);
+  for (const cp of ['01000', '07050', '11560', '14000', '16000', '57500', '02080']) assert.strictEqual(R.zonaCP(cp, base), 'REVISAR', cp);
   // 🔴 fuera
-  for (const cp of ['02000', '05000', '10200', '12000', '44100', '54050', '16999x']) assert.notStrictEqual(R.zonaCP(cp, base), 'CUBIERTA', cp);
-  assert.strictEqual(R.zonaCP('02000', base), 'FUERA');
+  for (const cp of ['05000', '10200', '12000', '44100', '54050']) assert.strictEqual(R.zonaCP(cp, base), 'FUERA', cp);
+  // rangos en formato Firestore ({ini, fin}) y texto
+  const fs = R.mezclarConfig({ cpRangosRevisar: [{ ini: '02000', fin: '02999' }], cpRangosCubiertos: ['08000-08999'] });
+  assert.strictEqual(R.zonaCP('02080', fs), 'REVISAR');
+  assert.strictEqual(R.zonaCP('08400', fs), 'CUBIERTA');
+  assert.strictEqual(R.zonaCP('01000', fs), 'FUERA');
   assert.strictEqual(R.zonaCP('', base), 'SIN_CP');
   // ajustes finos ganan sobre rangos
   assert.strictEqual(R.zonaCP('57100', cfg), 'CUBIERTA');
@@ -25,7 +29,8 @@ test('CP: normaliza y clasifica zona de entrega', () => {
   // compatibilidad con campos viejos
   assert.strictEqual(R.zonaCP('54050', R.mezclarConfig({ cpSueltosZM: ['54050'] })), 'CUBIERTA');
   assert.strictEqual(R.cpEntregable('57500', base), true);
-  assert.strictEqual(R.cpEntregable('02000', base), false);
+  assert.strictEqual(R.cpEntregable('02000', base), true);
+  assert.strictEqual(R.cpEntregable('05000', base), false);
 });
 
 test('Flete: gratis desde $2,000, tarifa fija abajo, recoge sin flete', () => {

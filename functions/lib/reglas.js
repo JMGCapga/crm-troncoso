@@ -28,7 +28,8 @@ const DEFAULTS = {
     ['11000', '11999'],   // Miguel Hidalgo (resto)
     ['14000', '14999'],   // Tlalpan (hasta el centro)
     ['16000', '16999'],   // Xochimilco (hasta el centro)
-    ['57000', '57999']    // Nezahualcóyotl (parte cercana)
+    ['57000', '57999'],   // Nezahualcóyotl (parte cercana)
+    ['02000', '02999']    // Azcapotzalco (solo antes de Circuito Interior)
   ],
   // Ajustes finos por CP (ganan sobre los rangos):
   cpSueltosCubiertos: [],
@@ -68,9 +69,19 @@ function normCP(cp) {
   return '';
 }
 
+// Un rango puede venir como ['02000','02999'] (código), {ini:'02000', fin:'02999'} (Firestore no acepta
+// listas dentro de listas) o '02000-02999' (texto).
+function limitesRango(r) {
+  if (Array.isArray(r)) return [r[0], r[1]];
+  if (r && typeof r === 'object') return [r.ini != null ? r.ini : r.desde, r.fin != null ? r.fin : r.hasta];
+  if (typeof r === 'string' && r.indexOf('-') !== -1) return r.split('-');
+  return [r, r];
+}
+
 function enRangos(cp, rangos) {
   return (rangos || []).some(function (r) {
-    const ini = normCP(r[0]), fin = normCP(r[1]);
+    const lim = limitesRango(r);
+    const ini = normCP(lim[0]), fin = normCP(lim[1]);
     return ini && fin && cp >= ini && cp <= fin;
   });
 }
