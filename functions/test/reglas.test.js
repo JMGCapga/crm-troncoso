@@ -15,7 +15,7 @@ test('CP: normaliza y clasifica zona de entrega', () => {
   for (const cp of ['08400', '03100', '04000', '06700', '09000', '15900', '11850', '11800']) assert.strictEqual(R.zonaCP(cp, base), 'CUBIERTA', cp);
   // 🟡 revisar (alcaldías parciales)
   for (const cp of ['01200', '11320']) assert.strictEqual(R.zonaCP(cp, base), 'REVISAR', cp);
-  for (const [cp, z] of [['02080','CUBIERTA'],['02800','CUBIERTA'],['07970','CUBIERTA'],['07050','CON_FLETE'],['07300','CON_FLETE'],['02750','CON_FLETE'],['02100','FUERA'],['07200','FUERA'],['57460','CUBIERTA'],['57920','CUBIERTA'],['57840','FUERA'],['57000','FUERA'],['09290','FUERA'],['13000','FUERA'],['11510','CUBIERTA'],['11520','FUERA'],['14000','CUBIERTA'],['16800','FUERA']]) assert.strictEqual(R.zonaCP(cp, base), z, cp);
+  for (const [cp, z] of [['02080','CUBIERTA'],['02800','CUBIERTA'],['07970','CUBIERTA'],['07050','CON_FLETE'],['07300','CON_FLETE'],['02750','CON_FLETE'],['02100','FUERA'],['07200','FUERA'],['57460','CUBIERTA'],['57920','CUBIERTA'],['57840','FUERA'],['57000','FUERA'],['09290','CUBIERTA'],['09700','CUBIERTA'],['09640','CUBIERTA'],['13000','FUERA'],['11510','CUBIERTA'],['11520','FUERA'],['14000','CUBIERTA'],['16800','FUERA']]) assert.strictEqual(R.zonaCP(cp, base), z, cp);
   // 🔴 fuera
   for (const cp of ['05000', '10200', '12000', '44100', '54050']) assert.strictEqual(R.zonaCP(cp, base), 'FUERA', cp);
   // rangos en formato Firestore ({ini, fin}) y texto

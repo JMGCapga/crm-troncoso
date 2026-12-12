@@ -47,7 +47,7 @@
    | `cpSueltosFuera` | array | CP sueltos que NO entran aunque su rango esté en 🟢/🟡 |
    | `rsVentasEnLinea` | string | `"JMG"` (razón social de las NV que vienen de Shopify) |
 
-   Zona base (dic 2026): 🟢 Benito Juárez, Coyoacán, Cuauhtémoc, Iztacalco, Iztapalapa (hasta Periférico Oriente), V. Carranza, Polanco/Anzures, Álvaro Obregón antes de Periférico, Tlalpan y Xochimilco hasta el centro y 11800–11870 (Escandón/San Miguel Chapultepec/Tacubaya). 🟡 Álvaro Obregón, resto de Miguel Hidalgo, Tlalpan y Xochimilco. Neza 🟢 al poniente de Av. de las Torres / Carmelo Pérez (36 CPs); al oriente 🔴. Azcapotzalco y GAM por CP (12 dic 2026): sur del Eje 3 Norte y Aragón 🟢; norte del Eje 3 hasta Lindavista y poniente de Azcapotzalco 🟠 con flete; más al norte 🔴. 🔴 Tláhuac, Granada, Tacuba, Cuajimalpa, Magdalena Contreras, Milpa Alta y el resto del Edomex.
+   Zona base (dic 2026): 🟢 Benito Juárez, Coyoacán, Cuauhtémoc, Iztacalco, Iztapalapa completa (hasta donde terminan Ermita y Eje 6), V. Carranza, Polanco/Anzures, Álvaro Obregón antes de Periférico, Tlalpan y Xochimilco hasta el centro y 11800–11870 (Escandón/San Miguel Chapultepec/Tacubaya). 🟡 Álvaro Obregón, resto de Miguel Hidalgo, Tlalpan y Xochimilco. Neza 🟢 al poniente de Av. de las Torres / Carmelo Pérez (36 CPs); al oriente 🔴. Azcapotzalco y GAM por CP (12 dic 2026): sur del Eje 3 Norte y Aragón 🟢; norte del Eje 3 hasta Lindavista y poniente de Azcapotzalco 🟠 con flete; más al norte 🔴. 🔴 Tláhuac, Granada, Tacuba, Cuajimalpa, Magdalena Contreras, Milpa Alta y el resto del Edomex.
 8. **Subir `index.html`** a GitHub Pages como siempre.
 
 ## Probar (modo prueba)
