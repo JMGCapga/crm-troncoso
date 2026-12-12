@@ -11,15 +11,18 @@ trap restaurar EXIT
 echo "Pega $DESC y presiona Enter (no se verá lo que pegas):"
 stty -echo 2>/dev/null || true
 IFS= read -r VALOR
-sleep 1.5
-while IFS= read -r -t 0.3 _sobra; do :; done   # descarta el pegado repetido
-restaurar
 echo
 VALOR="$(printf '%s' "$VALOR" | tr -d '[:space:]')"
 if ! printf '%s' "$VALOR" | grep -Eq "$PATRON"; then
+  sleep 2; while IFS= read -r -t 1 _sobra; do :; done; restaurar; clear 2>/dev/null || true
   echo "❌ Eso no parece $DESC (largo ${#VALOR}). No se guardó nada. Vuelve a intentarlo."
   exit 1
 fi
-printf '%s' "$VALOR" | firebase functions:secrets:set "$NOMBRE" --data-file=- --non-interactive >/dev/null
+printf '%s' "$VALOR" </dev/null | firebase functions:secrets:set "$NOMBRE" --data-file=- --non-interactive >/dev/null </dev/null
 unset VALOR
+# El eco sigue apagado: cualquier pegado repetido que llegue tarde se descarta aquí, sin verse.
+sleep 2
+while IFS= read -r -t 1 _sobra; do :; done
+restaurar
+clear 2>/dev/null || true
 echo "✅ $NOMBRE guardado (formato correcto, no se mostró en pantalla)."
