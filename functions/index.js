@@ -598,6 +598,7 @@ function herramientasReales(tel, conv, cfg, catalogo) {
       try {
         link = await generarLinkPago({ cotizacionId: ref.id, modoEntrega: modo, cp: q.cp, creadoPor: 'agente-wa', cfg: cfg });
       } catch (e) {
+        logger.error('Agente WA: link de pago ' + ref.id, e);
         return { error: e.message || 'No se pudo generar el link' };
       }
       await convRef(tel).set({ cotizacionId: ref.id, folio: 'COT-' + String(folio).padStart(3, '0'), estado: 'LINK_ENVIADO', montoLink: link.monto, nombreCliente: cotDoc.cliente }, { merge: true });
@@ -621,7 +622,7 @@ const RAZONES_WA = {
 
 // Cada mensaje del cliente: espera unos segundos (agrupa ráfagas), prepara fotos/audios y responde
 exports.waAlMensajeCliente = onDocumentCreated(
-  { document: 'wa_conversaciones/{tel}/mensajes/{id}', secrets: WA_SECRETOS, timeoutSeconds: 180, memory: '512MiB', retry: false },
+  { document: 'wa_conversaciones/{tel}/mensajes/{id}', secrets: WA_SECRETOS.concat([STRIPE_SECRET_KEY]), timeoutSeconds: 180, memory: '512MiB', retry: false },
   async (event) => {
     const msg = event.data && event.data.data();
     if (!msg || msg.de !== 'cliente') return;
