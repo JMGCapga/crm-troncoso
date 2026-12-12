@@ -498,6 +498,8 @@ exports.webhookWhatsApp = onRequest({ secrets: [WHATSAPP_APP_SECRET, WHATSAPP_VE
   }
   try {
     const entrantes = WA.mensajesEntrantes(req.body);
+    const resumen = ((req.body && req.body.entry) || []).map(function (e) { return (e.changes || []).map(function (c) { const v = c.value || {}; return c.field + ':m' + (v.messages || []).length + ':s' + (v.statuses || []).length + ':pn' + (v.metadata && v.metadata.phone_number_id); }).join(','); }).join('|');
+    logger.info('WA webhook ' + resumen + ' entrantes=' + entrantes.length);
     for (const m of entrantes) {
       const ref = convRef(m.de);
       const msgRef = ref.collection('mensajes').doc(m.id);
@@ -552,7 +554,11 @@ async function llamarClaude(payload) {
 function herramientasReales(tel, conv, cfg, catalogo) {
   return async function (nombre, input) {
     if (nombre === 'buscar_producto') {
-      return { resultados: A.buscarEnCatalogo(catalogo, input.consulta, 8).map(function (c) { return { clave: c.clave, desc: c.desc, precio: c.precio1, escalas: c.escalas }; }) };
+      const resultados = A.buscarEnCatalogo(catalogo, input.consulta, 8).map(function (c) { return { clave: c.clave, desc: c.desc, precio: c.precio1, escalas: c.escalas }; });
+      const sinPrecio = A.buscarEnCatalogo(catalogo.sinPrecio || [], input.consulta, 5).map(function (c) { return c.desc; });
+      const r = { resultados: resultados };
+      if (sinPrecio.length) { r.sinPrecio = sinPrecio; r.nota = 'Estos SÍ los manejamos pero no tienen precio capturado: no inventes precio; confirma que sí hay y escala a Ivette con motivo "Material sin precio".'; }
+      return r;
     }
     if (nombre === 'validar_cp') {
       const cp = R.normCP(input.cp);
@@ -592,6 +598,7 @@ function herramientasReales(tel, conv, cfg, catalogo) {
       try {
         link = await generarLinkPago({ cotizacionId: ref.id, modoEntrega: modo, cp: q.cp, creadoPor: 'agente-wa', cfg: cfg });
       } catch (e) {
+        logger.error('Agente WA: link de pago ' + ref.id, e);
         return { error: e.message || 'No se pudo generar el link' };
       }
       await convRef(tel).set({ cotizacionId: ref.id, folio: 'COT-' + String(folio).padStart(3, '0'), estado: 'LINK_ENVIADO', montoLink: link.monto, nombreCliente: cotDoc.cliente }, { merge: true });
@@ -615,23 +622,24 @@ const RAZONES_WA = {
 
 // Cada mensaje del cliente: espera unos segundos (agrupa ráfagas), prepara fotos/audios y responde
 exports.waAlMensajeCliente = onDocumentCreated(
-  { document: 'wa_conversaciones/{tel}/mensajes/{id}', secrets: WA_SECRETOS, timeoutSeconds: 180, memory: '512MiB', retry: false },
+  { document: 'wa_conversaciones/{tel}/mensajes/{id}', secrets: WA_SECRETOS.concat([STRIPE_SECRET_KEY]), timeoutSeconds: 180, memory: '512MiB', retry: false },
   async (event) => {
     const msg = event.data && event.data.data();
     if (!msg || msg.de !== 'cliente') return;
     const tel = event.params.tel;
+    logger.info('WA msg cliente ' + tel.slice(-4) + ' ' + event.params.id.slice(-8));
     await new Promise(function (r) { setTimeout(r, Number(process.env.WA_ESPERA_MS || 5000)); });
 
     // Solo el último mensaje de la ráfaga dispara la respuesta
     const ultimos = await convRef(tel).collection('mensajes').orderBy('ts', 'desc').limit(15).get();
     const ultimoCliente = ultimos.docs.find(function (d) { return d.data().de === 'cliente'; });
-    if (!ultimoCliente || ultimoCliente.id !== event.params.id) return;
+    if (!ultimoCliente || ultimoCliente.id !== event.params.id) { logger.info('WA no es el ultimo de la rafaga'); return; }
 
     const cfg = await leerConfig();
     const w = waCfg(cfg);
     const convSnap = await convRef(tel).get();
     const conv = convSnap.exists ? convSnap.data() : {};
-    if (!w.agenteActivo || conv.agenteActivo === false) return;   // apagado global o pausado por un humano
+    if (!w.agenteActivo || conv.agenteActivo === false) { logger.info('WA agente apagado global=' + !!w.agenteActivo + ' conv=' + conv.agenteActivo); return; }   // apagado global o pausado por un humano
     const hoy = hoyMX();
     const respHoy = (conv.respuestasAgente && conv.respuestasAgente[hoy]) || 0;
     if (respHoy >= A.MAX_RESPUESTAS_POR_DIA) {
@@ -667,11 +675,13 @@ exports.waAlMensajeCliente = onDocumentCreated(
         modelo: w.modelo, sistema: A.promptSistema(cfg, catalogo), mensajes: A.historialAMensajes(historial),
         llamarClaude: llamarClaude, ejecutar: herramientasReales(tel, conv, cfg, catalogo)
       });
+      logger.info('WA agente respondio len=' + (r.texto || '').length + ' acciones=' + r.acciones.map(function (a) { return a.herramienta; }).join(','));
       if (!r.texto) return;
       // Si mientras pensaba alguien de mostrador tomó la conversación, no se manda nada
       const ahora = (await convRef(tel).get()).data() || {};
       const escalo = r.acciones.some(function (a) { return a.herramienta === 'escalar_a_ivette'; });
       if (ahora.agenteActivo === false && !escalo) return;
+      r.texto = A.formatoWhatsApp(r.texto);
       const waId = await wa.enviarTexto(tel, r.texto);
       const ts = Date.now();
       await convRef(tel).collection('mensajes').doc(waId || ('agente_' + ts)).set({

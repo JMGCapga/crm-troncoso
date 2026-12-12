@@ -230,7 +230,7 @@ test('conversación: valida CP, cotiza, genera link de Stripe con cotización en
   await disparaAgente(m.id);
   assert.strictEqual(enviadosWA.length, 1);
   assert.match(enviadosWA[0].text.body, /\$775/);
-  assert.strictEqual(enviadosWA[0].to, TEL);
+  assert.strictEqual(enviadosWA[0].to, '525511112222');   // sin el 1 de México
   let conv = datos.get('wa_conversaciones/' + TEL);
   assert.strictEqual(conv.zona, 'CUBIERTA');
   assert.strictEqual(conv.cp, '08400');

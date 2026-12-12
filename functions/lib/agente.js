@@ -12,6 +12,7 @@ const MAX_RESPUESTAS_POR_DIA = 40;   // tope por conversación (anti-spam / cost
 // productos: {clave: {descripcion, familia, precio, activo, tipo}} · preciosVol: {clave: {escalas}}
 function construirCatalogo(productos, preciosVol) {
   const out = [];
+  const sinPrecio = [];
   Object.keys(productos || {}).forEach(function (clave) {
     const p = productos[clave] || {};
     if (p.activo === false) return;
@@ -21,7 +22,10 @@ function construirCatalogo(productos, preciosVol) {
       .sort(function (a, b) { return a.desde - b.desde; });
     const precioFicha = Number(p.precio) || 0;
     const precio1 = escalas.length ? (escalas.find(function (e) { return e.desde <= 1; }) || escalas[0]).precio : precioFicha;
-    if (!(precio1 > 0)) return;   // sin precio en el CRM → el agente no lo cotiza
+    if (!(precio1 > 0)) {   // sin precio en el CRM → el agente no lo cotiza, pero sabe que sí lo manejamos
+      sinPrecio.push({ clave: clave, desc: String(p.descripcion || clave).trim(), familia: p.familia || '' });
+      return;
+    }
     out.push({
       clave: clave,
       desc: String(p.descripcion || clave).trim(),
@@ -32,6 +36,7 @@ function construirCatalogo(productos, preciosVol) {
     });
   });
   out.sort(function (a, b) { return a.desc.localeCompare(b.desc); });
+  out.sinPrecio = sinPrecio;
   return out;
 }
 
@@ -69,7 +74,7 @@ function buscarEnCatalogo(catalogo, consulta, max) {
 // ── Venta cruzada: qué va con qué en una obra ─────────────────────────
 // Llave: palabra en lo que cotiza. Valor: palabras de complementos a buscar en el catálogo.
 const COMPLEMENTOS = [
-  { si: ['cemento'], sugiere: ['arena', 'grava', 'varilla', 'alambre recocido', 'mortero'] },
+  { si: ['cemento'], sugiere: ['arena', 'grava negra', 'grava', 'varilla', 'alambre recocido', 'mortero'] },
   { si: ['mortero'], sugiere: ['arena', 'cemento', 'block'] },
   { si: ['pegazulejo', 'adhesivo', 'crest', 'adhetec'], sugiere: ['cemento', 'pegazulejo', 'estuco'] },
   { si: ['varilla', 'armex', 'malla', 'castillo'], sugiere: ['alambre recocido', 'anillos', 'cemento', 'armex', 'alambron'] },
@@ -81,6 +86,9 @@ const COMPLEMENTOS = [
 ];
 
 // Sugerencias que acercan al envío gratis: complementos con precio, que no estén ya en la lista.
+// Productos que existen pero son sobre pedido: no se ofrecen como complemento
+const NO_SUGERIR = ['grava blanca'];
+
 function sugerirComplementos(catalogo, clavesEnLista, descripciones, falta, max) {
   const texto = normalizar(descripciones.join(' '));
   const buscar = [];
@@ -95,7 +103,9 @@ function sugerirComplementos(catalogo, clavesEnLista, descripciones, falta, max)
   buscar.forEach(function (palabra) {
     catalogo.forEach(function (c) {
       if (c.servicio || vistos[c.clave] || clavesEnLista.indexOf(c.clave) !== -1) return;
-      if (normalizar(c.desc).indexOf(palabra) === -1) return;
+      const d = normalizar(c.desc);
+      if (d.indexOf(palabra) === -1) return;
+      if (NO_SUGERIR.some(function (n) { return d.indexOf(n) !== -1; })) return;
       vistos[c.clave] = true;
       out.push({ clave: c.clave, desc: c.desc, precio: c.precio1, piezasParaCubrir: falta > 0 ? Math.ceil(falta / c.precio1) : 0 });
     });
@@ -150,11 +160,19 @@ function cotizar(items, cp, cfg, catalogo) {
 }
 
 // ── Prompt del asesor ──────────────────────────────────────────────────
+// WhatsApp usa *negritas* con un asterisco; Claude a veces escribe **markdown**
+function formatoWhatsApp(t) {
+  return String(t || '').replace(/\*\*(.+?)\*\*/g, '*$1*').replace(/__(.+?)__/g, '_$1_').replace(/^#{1,6}\s+/gm, '');
+}
+
 function promptSistema(cfg, catalogo) {
   return [
     'Eres el asesor de mostrador de Materiales Troncoso por WhatsApp (sucursal: ' + cfg.direccionSucursal + '). Vendemos materiales de construcción a maestros de obra, contratistas y particulares.',
     '',
     'ESTILO: ágil, directo, servicial y natural, como un buen vendedor de mostrador en CDMX. Mensajes cortos (WhatsApp), sin listas eternas, sin tecnicismos de bot. Trata de "tú" salvo que el cliente hable de "usted". Usa máximo 1-2 emojis cuando sumen.',
+    'BREVEDAD: máximo 3-4 líneas por mensaje (unos 350 caracteres) salvo al presentar una cotización. Máximo 2 preguntas por mensaje. Nada de párrafos explicativos.',
+    'ERRORES PREVIOS: si algo que dijiste antes estaba mal, corrígelo en UNA frase corta ("Te corrijo: el antihumedad sí lo tengo a $190") y sigue vendiendo. No pidas disculpas largas ni repases lo que dijiste antes. Nunca hables de "el sistema", "captura", "herramientas" ni de cómo funcionas por dentro.',
+    'No menciones marcas o presentaciones que no aparezcan en el catálogo o en buscar_producto. Solo di que pasaste el caso a mostrador DESPUÉS de llamar escalar_a_ivette.',
     'HONESTIDAD: si te preguntan si eres un bot, una IA o una persona, responde con la verdad: eres el asistente virtual de Materiales Troncoso y el equipo de mostrador revisa todo. Nunca digas que eres humano.',
     '',
     'OBJETIVO: cerrar la venta enviando el link de pago (herramienta generar_link_pago).',
@@ -172,11 +190,13 @@ function promptSistema(cfg, catalogo) {
     '  2) Recolección sin costo en sucursal (' + cfg.direccionSucursal + ').',
     '  3) Envío directo pagando $' + cfg.tarifaFlete + ' de flete de camión.',
     '',
+    'GRAVA: la que más se vende y siempre hay es la GRAVA NEGRA (ligera). La grava blanca (pesada) es sobre pedido: no la ofrezcas; solo si el cliente la pide, dile que es sobre pedido y escala.',
+    'FORMATO WHATSAPP: para negritas usa *un asterisco* (nunca **dos**). Sin encabezados ni markdown.',
     'VENTA CRUZADA: aunque ya tenga envío gratis, sugiere 1 complemento lógico para su obra si de verdad ayuda (ej. cemento → arena/grava/alambre recocido). Una vez, sin insistir.',
     '',
     'FOTOS Y AUDIOS: si mandan foto de una lista a mano o nota de voz, lee/entiende los materiales, relaciónalos con el catálogo (busca con buscar_producto si dudas) y confirma la lista con el cliente antes de cotizar. Si algo no se entiende o no está en catálogo, pregunta o escala.',
     '',
-    'ESCALAR (herramienta escalar_a_ivette) cuando: pidan descuento por volumen/camión completo/toneladas, material fuera de catálogo, muestren molestia, pidan una persona, factura con datos especiales, o algo que no sepas. Antes junta la lista completa y el CP. Luego dile que mostrador le da atención prioritaria a primera hora (o en cuanto abra) y no sigas negociando.',
+    'ESCALAR (herramienta escalar_a_ivette) cuando: pidan descuento por volumen/camión completo/toneladas, material fuera de catálogo, material que sí manejamos pero está SIN PRECIO (buscar_producto lo marca en sinPrecio: dile que sí lo manejamos y que mostrador le confirma el precio; motivo "Material sin precio: <nombre>"), muestren molestia, pidan una persona, factura con datos especiales, o algo que no sepas. Antes junta la lista completa y el CP. Luego dile que mostrador le da atención prioritaria a primera hora (o en cuanto abra) y no sigas negociando.',
     '',
     'FLUJO: entender qué necesita → CP → cotizar → presentar opciones → pedir nombre → generar_link_pago con el modo que elija → mandarle el link y decirle que en cuanto pague entra a ruta (o queda listo para recoger).',
     '',
@@ -296,7 +316,7 @@ function historialAMensajes(historial) {
   return out;
 }
 
-module.exports = {
+module.exports = { NO_SUGERIR, formatoWhatsApp,
   MODELO, MAX_RESPUESTAS_POR_DIA, HERRAMIENTAS, COMPLEMENTOS,
   construirCatalogo, precioPorCantidad, catalogoTexto, buscarEnCatalogo, sugerirComplementos,
   cotizar, promptSistema, correrAgente, historialAMensajes
