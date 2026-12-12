@@ -24,19 +24,38 @@ const DEFAULTS = {
   // 🟡 REVISAR: alcaldías que se cubren solo en parte. Deja cobrar pero pide confirmar la dirección.
   cpRangosRevisar: [
     ['01000', '01999'],   // Álvaro Obregón (solo antes de Periférico)
-    ['07000', '07999'],   // Gustavo A. Madero (hasta La Villa)
     ['11000', '11999'],   // Miguel Hidalgo (resto)
     ['14000', '14999'],   // Tlalpan (hasta el centro)
     ['16000', '16999'],   // Xochimilco (hasta el centro)
-    ['57000', '57999'],   // Nezahualcóyotl (parte cercana)
-    ['02000', '02999']    // Azcapotzalco (solo antes de Circuito Interior)
+    ['57000', '57999']    // Nezahualcóyotl (parte cercana)
   ],
+  // Azcapotzalco (02xxx) y GAM (07xxx) van por CP suelto (aprobado por José Manuel, 12 dic 2026):
+  // sur del Eje 3 Norte (Cuitláhuac / Robles Domínguez / Noé) y Aragón = CUBIERTA;
+  // norte del Eje 3 hasta Lindavista, franjas que cruza el Eje 3 y poniente de Azcapotzalco = CON_FLETE;
+  // más al norte (El Rosario, Cuautepec, Zacatenco...) = FUERA.
   // 🟠 CON FLETE: se entrega, pero SIEMPRE paga flete aunque pase del umbral
   // (al norte de Eje 3 Norte / Cuitláhuac). Se llena con la lista de CP aprobada.
   cpRangosConFlete: [],
-  cpSueltosConFlete: [],
+  cpSueltosConFlete: [
+    '02000', '02010', '02020', '02040', '02050', '02060', '02070', '02129', '02130', '02140',
+    '02150', '02160', '02200', '02230', '02240', '02250', '02320', '02330', '02340', '02360',
+    '02400', '02420', '02440', '02459', '02460', '02470', '02480', '02490', '02519', '02520',
+    '02530', '02600', '02630', '02640', '02650', '02660', '02670', '02680', '02700', '02710',
+    '02719', '02720', '02730', '02750', '02760', '02770', '02780', '02790', '02900', '02940',
+    '07000', '07020', '07050', '07058', '07060', '07069', '07070', '07080', '07300', '07370',
+    '07380', '07400', '07420', '07440', '07450', '07455', '07456', '07460', '07469', '07510',
+    '07520', '07540', '07550', '07560', '07580', '07730', '07739', '07740', '07750', '07754',
+    '07755', '07760', '07770', '07790', '07800', '07810', '07840', '07870'
+  ],
   // Ajustes finos por CP (ganan sobre los rangos):
-  cpSueltosCubiertos: [],
+  cpSueltosCubiertos: [
+    '02080', '02090', '02099', '02500', '02800', '02810', '02830', '02840', '02860', '02870',
+    '02910', '02920', '02930', '02950', '02960', '02970', '02980', '02990', '07470', '07480',
+    '07500', '07509', '07530', '07570', '07820', '07830', '07838', '07839', '07850', '07858',
+    '07859', '07860', '07869', '07880', '07889', '07890', '07899', '07900', '07910', '07918',
+    '07919', '07930', '07939', '07940', '07950', '07960', '07969', '07970', '07979', '07980',
+    '07990'
+  ],
   cpSueltosFuera: [],
   // Compatibilidad: si alguien llenó estos campos antes, cuentan como CUBIERTA
   cpRangosZM: [],

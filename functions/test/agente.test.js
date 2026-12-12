@@ -54,7 +54,7 @@ test('cotizar: >= $2,000 envío gratis; CON_FLETE siempre flete; FUERA solo reco
   assert.strictEqual(cf.faltaParaEnvioGratis, undefined);
   const fu = A.cotizar([{ clave: '100111', cantidad: 2 }], '50000', cfg, catalogo);
   assert.deepStrictEqual(fu.opciones.map(o => o.modo), ['recoge']);
-  const rv = A.cotizar([{ clave: '100111', cantidad: 2 }], '07100', cfg, catalogo);
+  const rv = A.cotizar([{ clave: '100111', cantidad: 2 }], '01000', cfg, catalogo);
   assert.match(rv.avisoZona, /NO generes link con envío/);
   const ne = A.cotizar([{ clave: '999999', cantidad: 2 }], '08400', cfg, catalogo);
   assert.deepStrictEqual(ne.noEncontrados, ['999999']);
