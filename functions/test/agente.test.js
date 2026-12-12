@@ -142,3 +142,10 @@ test('WhatsApp: firma de Meta, parseo de mensajes y ventana de 24 h', () => {
   assert.strictEqual(WA.ventanaRestanteMs(1000, 1000 + 3600 * 1000), 23 * 3600 * 1000);
   assert.strictEqual(WA.ventanaRestanteMs(1000, 1000 + 25 * 3600 * 1000), 0);
 });
+
+test('telefonoParaEnviar quita el 1 de celulares de México', function () {
+  const WA = require('../lib/whatsapp');
+  assert.strictEqual(WA.telefonoParaEnviar('5215585736084'), '525585736084');
+  assert.strictEqual(WA.telefonoParaEnviar('525585736084'), '525585736084');
+  assert.strictEqual(WA.telefonoParaEnviar('15556473332'), '15556473332');
+});

@@ -45,6 +45,14 @@ function mensajesEntrantes(body) {
   return out;
 }
 
+// México: Meta entrega el wa_id como 521XXXXXXXXXX (con el 1 de celular viejo),
+// pero para enviar hay que usar 52XXXXXXXXXX o Meta responde "not in allowed list".
+function telefonoParaEnviar(tel) {
+  const t = String(tel || '').replace(/\D/g, '');
+  if (/^521\d{10}$/.test(t)) return '52' + t.slice(3);
+  return t;
+}
+
 function crearCliente(token, phoneNumberId, fetchFn) {
   const f = fetchFn || fetch;
 
@@ -58,7 +66,7 @@ function crearCliente(token, phoneNumberId, fetchFn) {
   async function enviarTexto(para, texto) {
     const j = await llamar(GRAPH + '/' + phoneNumberId + '/messages', {
       method: 'POST',
-      body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: para, type: 'text', text: { preview_url: true, body: String(texto).slice(0, 4096) } })
+      body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: telefonoParaEnviar(para), type: 'text', text: { preview_url: true, body: String(texto).slice(0, 4096) } })
     });
     return (j.messages && j.messages[0] && j.messages[0].id) || null;
   }
@@ -104,4 +112,4 @@ function ventanaRestanteMs(ultimoMensajeClienteMs, ahora) {
   return Math.max(0, ultimoMensajeClienteMs + 24 * 3600 * 1000 - (ahora || Date.now()));
 }
 
-module.exports = { firmaMetaValida, mensajesEntrantes, crearCliente, transcribirAudio, ventanaRestanteMs, GRAPH };
+module.exports = { telefonoParaEnviar, firmaMetaValida, mensajesEntrantes, crearCliente, transcribirAudio, ventanaRestanteMs, GRAPH };
