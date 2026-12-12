@@ -680,6 +680,7 @@ exports.waAlMensajeCliente = onDocumentCreated(
       const ahora = (await convRef(tel).get()).data() || {};
       const escalo = r.acciones.some(function (a) { return a.herramienta === 'escalar_a_ivette'; });
       if (ahora.agenteActivo === false && !escalo) return;
+      r.texto = A.formatoWhatsApp(r.texto);
       const waId = await wa.enviarTexto(tel, r.texto);
       const ts = Date.now();
       await convRef(tel).collection('mensajes').doc(waId || ('agente_' + ts)).set({

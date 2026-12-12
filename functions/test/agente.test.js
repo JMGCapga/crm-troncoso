@@ -156,3 +156,10 @@ test('productos sin precio quedan en catalogo.sinPrecio y no se cotizan', functi
   assert.deepStrictEqual(cat.sinPrecio.map(function (c) { return c.clave; }), ['CEM']);
   assert.strictEqual(A.buscarEnCatalogo(cat.sinPrecio, 'cemento', 5).length, 1);
 });
+
+test('formatoWhatsApp y grava blanca no se sugiere', function () {
+  assert.strictEqual(A.formatoWhatsApp('Son **$1,900**.\n## Opciones'), 'Son *$1,900*.\nOpciones');
+  const cat = A.construirCatalogo({ CEM: { descripcion: 'Cemento gris 50 kg', precio: 250 }, GB: { descripcion: 'Grava blanca costal', precio: 70 }, GN: { descripcion: 'Grava negra costal', precio: 50 } }, {});
+  const s = A.sugerirComplementos(cat, ['CEM'], ['Cemento gris 50 kg'], 100, 5).map(function (x) { return x.clave; });
+  assert.ok(s.indexOf('GN') !== -1 && s.indexOf('GB') === -1);
+});

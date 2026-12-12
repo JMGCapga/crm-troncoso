@@ -74,7 +74,7 @@ function buscarEnCatalogo(catalogo, consulta, max) {
 // ── Venta cruzada: qué va con qué en una obra ─────────────────────────
 // Llave: palabra en lo que cotiza. Valor: palabras de complementos a buscar en el catálogo.
 const COMPLEMENTOS = [
-  { si: ['cemento'], sugiere: ['arena', 'grava', 'varilla', 'alambre recocido', 'mortero'] },
+  { si: ['cemento'], sugiere: ['arena', 'grava negra', 'grava', 'varilla', 'alambre recocido', 'mortero'] },
   { si: ['mortero'], sugiere: ['arena', 'cemento', 'block'] },
   { si: ['pegazulejo', 'adhesivo', 'crest', 'adhetec'], sugiere: ['cemento', 'pegazulejo', 'estuco'] },
   { si: ['varilla', 'armex', 'malla', 'castillo'], sugiere: ['alambre recocido', 'anillos', 'cemento', 'armex', 'alambron'] },
@@ -86,6 +86,9 @@ const COMPLEMENTOS = [
 ];
 
 // Sugerencias que acercan al envío gratis: complementos con precio, que no estén ya en la lista.
+// Productos que existen pero son sobre pedido: no se ofrecen como complemento
+const NO_SUGERIR = ['grava blanca'];
+
 function sugerirComplementos(catalogo, clavesEnLista, descripciones, falta, max) {
   const texto = normalizar(descripciones.join(' '));
   const buscar = [];
@@ -100,7 +103,9 @@ function sugerirComplementos(catalogo, clavesEnLista, descripciones, falta, max)
   buscar.forEach(function (palabra) {
     catalogo.forEach(function (c) {
       if (c.servicio || vistos[c.clave] || clavesEnLista.indexOf(c.clave) !== -1) return;
-      if (normalizar(c.desc).indexOf(palabra) === -1) return;
+      const d = normalizar(c.desc);
+      if (d.indexOf(palabra) === -1) return;
+      if (NO_SUGERIR.some(function (n) { return d.indexOf(n) !== -1; })) return;
       vistos[c.clave] = true;
       out.push({ clave: c.clave, desc: c.desc, precio: c.precio1, piezasParaCubrir: falta > 0 ? Math.ceil(falta / c.precio1) : 0 });
     });
@@ -155,6 +160,11 @@ function cotizar(items, cp, cfg, catalogo) {
 }
 
 // ── Prompt del asesor ──────────────────────────────────────────────────
+// WhatsApp usa *negritas* con un asterisco; Claude a veces escribe **markdown**
+function formatoWhatsApp(t) {
+  return String(t || '').replace(/\*\*(.+?)\*\*/g, '*$1*').replace(/__(.+?)__/g, '_$1_').replace(/^#{1,6}\s+/gm, '');
+}
+
 function promptSistema(cfg, catalogo) {
   return [
     'Eres el asesor de mostrador de Materiales Troncoso por WhatsApp (sucursal: ' + cfg.direccionSucursal + '). Vendemos materiales de construcción a maestros de obra, contratistas y particulares.',
@@ -180,6 +190,8 @@ function promptSistema(cfg, catalogo) {
     '  2) Recolección sin costo en sucursal (' + cfg.direccionSucursal + ').',
     '  3) Envío directo pagando $' + cfg.tarifaFlete + ' de flete de camión.',
     '',
+    'GRAVA: la que más se vende y siempre hay es la GRAVA NEGRA (ligera). La grava blanca (pesada) es sobre pedido: no la ofrezcas; solo si el cliente la pide, dile que es sobre pedido y escala.',
+    'FORMATO WHATSAPP: para negritas usa *un asterisco* (nunca **dos**). Sin encabezados ni markdown.',
     'VENTA CRUZADA: aunque ya tenga envío gratis, sugiere 1 complemento lógico para su obra si de verdad ayuda (ej. cemento → arena/grava/alambre recocido). Una vez, sin insistir.',
     '',
     'FOTOS Y AUDIOS: si mandan foto de una lista a mano o nota de voz, lee/entiende los materiales, relaciónalos con el catálogo (busca con buscar_producto si dudas) y confirma la lista con el cliente antes de cotizar. Si algo no se entiende o no está en catálogo, pregunta o escala.',
@@ -304,7 +316,7 @@ function historialAMensajes(historial) {
   return out;
 }
 
-module.exports = {
+module.exports = { NO_SUGERIR, formatoWhatsApp,
   MODELO, MAX_RESPUESTAS_POR_DIA, HERRAMIENTAS, COMPLEMENTOS,
   construirCatalogo, precioPorCantidad, catalogoTexto, buscarEnCatalogo, sugerirComplementos,
   cotizar, promptSistema, correrAgente, historialAMensajes
