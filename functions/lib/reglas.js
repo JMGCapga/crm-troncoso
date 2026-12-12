@@ -31,6 +31,10 @@ const DEFAULTS = {
     ['57000', '57999'],   // Nezahualcóyotl (parte cercana)
     ['02000', '02999']    // Azcapotzalco (solo antes de Circuito Interior)
   ],
+  // 🟠 CON FLETE: se entrega, pero SIEMPRE paga flete aunque pase del umbral
+  // (al norte de Eje 3 Norte / Cuitláhuac). Se llena con la lista de CP aprobada.
+  cpRangosConFlete: [],
+  cpSueltosConFlete: [],
   // Ajustes finos por CP (ganan sobre los rangos):
   cpSueltosCubiertos: [],
   cpSueltosFuera: [],
@@ -90,32 +94,36 @@ function enLista(cp, lista) {
   return (lista || []).map(normCP).indexOf(cp) !== -1;
 }
 
-// → 'CUBIERTA' | 'REVISAR' | 'FUERA' | 'SIN_CP'
+// → 'CUBIERTA' | 'CON_FLETE' | 'REVISAR' | 'FUERA' | 'SIN_CP'
+// Los sueltos (CP exactos) ganan sobre los rangos; con flete gana sobre cubierta.
 function zonaCP(cpCrudo, cfg) {
   const c = cfg || DEFAULTS;
   const cp = normCP(cpCrudo);
   if (!cp) return 'SIN_CP';
   if (enLista(cp, c.cpSueltosFuera)) return 'FUERA';
+  if (enLista(cp, c.cpSueltosConFlete)) return 'CON_FLETE';
   if (enLista(cp, c.cpSueltosCubiertos) || enLista(cp, c.cpSueltosZM)) return 'CUBIERTA';
+  if (enRangos(cp, c.cpRangosConFlete)) return 'CON_FLETE';
   if (enRangos(cp, c.cpRangosCubiertos) || enRangos(cp, c.cpRangosZM) || enRangos(cp, c.cpRangosCDMX)) return 'CUBIERTA';
   if (enRangos(cp, c.cpRangosRevisar)) return 'REVISAR';
   return 'FUERA';
 }
 
-// Se puede cobrar con envío (CUBIERTA o REVISAR). REVISAR lleva aviso para confirmar la dirección.
+// Se puede cobrar con envío (CUBIERTA, CON_FLETE o REVISAR). REVISAR lleva aviso para confirmar la dirección.
 function cpEntregable(cp, cfg) {
   const z = zonaCP(cp, cfg);
-  return z === 'CUBIERTA' || z === 'REVISAR';
+  return z === 'CUBIERTA' || z === 'CON_FLETE' || z === 'REVISAR';
 }
 
 // Cobro de una cotización: materiales + flete según la regla de $2,000.
-// modoEntrega: 'envio' | 'recoge'
-function calcularCobro(materiales, modoEntrega, cfg) {
+// modoEntrega: 'envio' | 'recoge'. zona 'CON_FLETE' paga flete siempre.
+function calcularCobro(materiales, modoEntrega, cfg, zona) {
   const c = cfg || DEFAULTS;
   const mat = round2(materiales);
   const umbral = Number(c.umbralEnvioGratis) || 0;
+  const siempreFlete = zona === 'CON_FLETE';
   let flete = 0;
-  if (modoEntrega === 'envio' && mat < umbral) {
+  if (modoEntrega === 'envio' && (mat < umbral || siempreFlete)) {
     if (typeof c.tarifaFlete !== 'number' || !(c.tarifaFlete >= 0)) {
       const e = new Error('Falta definir la tarifa de flete en config_integraciones/general');
       e.code = 'SIN_TARIFA_FLETE';
@@ -127,8 +135,9 @@ function calcularCobro(materiales, modoEntrega, cfg) {
     materiales: mat,
     flete: flete,
     total: round2(mat + flete),
-    envioGratis: modoEntrega === 'envio' && mat >= umbral,
-    faltaParaEnvioGratis: modoEntrega === 'envio' && mat < umbral ? round2(umbral - mat) : 0
+    envioGratis: modoEntrega === 'envio' && mat >= umbral && !siempreFlete,
+    faltaParaEnvioGratis: modoEntrega === 'envio' && mat < umbral && !siempreFlete ? round2(umbral - mat) : 0,
+    siempreFlete: modoEntrega === 'envio' && siempreFlete
   };
 }
 

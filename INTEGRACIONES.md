@@ -92,3 +92,24 @@ Ya no existen los tokens fijos de "Desarrollar apps". Se usa una app del **Dev D
 4. Settings de la app → copiar **Client ID** y **Client secret**.
 5. Cloud Shell: `bash despliegue/shopify-app.sh` (pega cada uno; no se ven) y luego `bash despliegue/fase3-publicar.sh`.
 6. CRM → Inventario → 🛒 Shopify → **Revisar diferencias** → **Aplicar** → encender **Sincronización automática**.
+
+## Fase 4 — Línea B de WhatsApp (agente IA 24/7) + "Seguimiento Matutino"
+
+**Números:** Línea A `55 9180 0148` (Ivette, app normal, no se toca). Línea B `55 5590 6802` (fijo del local) → WhatsApp Cloud API, verificado por llamada de voz. Mientras: número de prueba gratis de Meta.
+
+| Pieza | Qué hace |
+|---|---|
+| `webhookWhatsApp` | Recibe mensajes de Meta (firma `X-Hub-Signature-256`), los guarda en `wa_conversaciones/{tel}/mensajes`. GET = verificación. |
+| `waAlMensajeCliente` | Trigger: espera 5 s (agrupa ráfagas), descarga fotos (Claude visión), transcribe audios (Whisper), corre el agente y contesta. |
+| `enviarMensajeWhatsApp` | La llama la bandeja del CRM. Manda el mensaje de mostrador y **pausa al agente** en esa conversación. |
+| `webhookStripe` | Si se paga un link de la Línea B: conversación → `VENTA_PAGADA` y confirmación al cliente por WhatsApp. |
+
+**Agente (`functions/lib/agente.js`):** Claude Sonnet con herramientas `buscar_producto`, `validar_cp`, `cotizar`, `generar_link_pago`, `escalar_a_ivette`. Precios solo del CRM (escalas de volumen o ficha). Flete leído de config: debajo del umbral presenta 1) completar para envío gratis con complementos, 2) recoger sin costo, 3) flete. Zona `CON_FLETE` siempre paga flete; `REVISAR` y `FUERA` no generan link con envío. Si le preguntan, admite que es el asistente virtual. Tope: 40 respuestas por conversación al día.
+
+**Estados:** `AGENTE` · `LINK_ENVIADO` · `NECESITA_A_IVETTE` · `PAUSADO` · `VENTA_PAGADA` · `CERRADO`. Suena aviso solo al escalar (las ventas pagadas ya suenan por pedidos en línea).
+
+**Config** `config_integraciones/general.whatsapp = { phoneNumberId, agenteActivo: false, modelo }` — el agente arranca **apagado**.
+
+**Secretos:** `WHATSAPP_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`.
+
+**Zona con flete:** `cpRangosConFlete` / `cpSueltosConFlete` (al norte de Eje 3 Norte / Cuitláhuac). Pendiente: lista de CP aprobada.

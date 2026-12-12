@@ -2755,6 +2755,7 @@ function entrarComo(id){
     initApp();
     if(role === 'Operador') iniciarAvisoPedidosNuevos();   // aviso de pedidos nuevos para los choferes
     iniciarPedidosOnline();   // pedidos pagados en Shopify/Stripe: aviso en tiempo real (Ventas, Compras, Gerencia, Director)
+    if(typeof iniciarBandejaWA === 'function') iniciarBandejaWA();   // Línea B (agente IA): Ventas, Gerencia, Director
     // Si es Compras, revisar cuentas por pagar próximas a vencer y alertar por WhatsApp
     if(role === 'Compras') {
       verificarAlertasCuentasPorPagar();
@@ -2777,6 +2778,7 @@ function logout(){
   if(alertasEntregaTimer) { clearInterval(alertasEntregaTimer); alertasEntregaTimer = null; }
   detenerAvisoPedidosNuevos();
   detenerPedidosOnline();
+  if(typeof detenerBandejaWA === 'function') detenerBandejaWA();
   alertasEntregaConteo = null;
   quitarBadgeAlertasPedidos();   // el ! de la sesión anterior no debe quedarse para el siguiente usuario
   pinBuf=''; currentUser=null; currentPin=null;
@@ -3933,6 +3935,16 @@ function renderPanelApartado() {
   cont.innerHTML = html;
 }
 
+// El agente de WhatsApp (Línea B) también crea cotizaciones: antes de guardar se revisa el último
+// folio en Firestore para no repetir uno que se creó después de cargar la pantalla.
+function agregarCotizacionFolioLibre(cot) {
+  return db.collection('cotizaciones').orderBy('folio', 'desc').limit(1).get().then(function(snap){
+    var top = snap.empty ? 0 : (Number(snap.docs[0].data().folio) || 0);
+    if(!(Number(cot.folio) > top)) cot.folio = top + 1;
+    if(folioActual <= cot.folio) folioActual = cot.folio;   // los llamadores suman 1 después de guardar
+    return db.collection('cotizaciones').add(cot);
+  });
+}
 function cargarCotizaciones(){
   db.collection('cotizaciones').orderBy('folio','desc').limit(200).get().then(function(snap){
     cotizaciones = [];
@@ -5070,7 +5082,7 @@ function guardarCotizacion() {
   const { sub, desc, total } = recalcular();
   const cot = construirCotizacionDesdeForm(prods, sub, desc, total);
   if(db){
-    db.collection('cotizaciones').add(cot).then(function(ref){
+    agregarCotizacionFolioLibre(cot).then(function(ref){
       cot._docId = ref.id;
       cotizaciones.unshift(cot);
       folioActual++;
@@ -5104,7 +5116,7 @@ function crearNotaVentaDirecta() {
   if(!db) { showToast('⚠️ Sin conexión — no se puede crear la Nota de Venta'); return; }
   const { sub, desc, total } = recalcular();
   const cot = construirCotizacionDesdeForm(prods, sub, desc, total);
-  db.collection('cotizaciones').add(cot).then(function(ref){
+  agregarCotizacionFolioLibre(cot).then(function(ref){
     cot._docId = ref.id;
     cotizaciones.unshift(cot);
     folioActual++;
@@ -13227,7 +13239,7 @@ function crearNotaVentaDesdeModal() {
     productos: prods, subtotal: totales.sub, descuento: totales.desc, total: totales.total,
     status: 'pendiente', creadoPor: currentUser ? currentUser.name : 'Desconocido'
   };
-  db.collection('cotizaciones').add(cot).then(function(ref){
+  agregarCotizacionFolioLibre(cot).then(function(ref){
     cot._docId = ref.id;
     cotizaciones.unshift(cot);
     folioActual++;
@@ -16357,6 +16369,7 @@ function poRenderModal() {
         ? '<div style="font-size:12px;margin-top:4px;">🏪 <b>Recoge en sucursal</b></div>'
         : '<div style="font-size:12px;margin-top:4px;">📍 ' + htmlSeguro([d.calle, d.colonia, d.alcaldiaMunicipio].filter(Boolean).join(', ')) + ' · CP ' + htmlSeguro(d.cp || '—') +
           (p.cpValido ? '' : ' <span style="background:#FEE2E2;color:#DC2626;border-radius:10px;padding:1px 8px;font-size:10px;font-weight:700;">⚠️ CP FUERA DE ZONA — llama al cliente antes de despachar</span>') +
+          (p.zona === 'CON_FLETE' ? ' <span style="background:#FFEDD5;color:#C2410C;border-radius:10px;padding:1px 8px;font-size:10px;font-weight:700;">🟠 ZONA CON FLETE (norte de Eje 3 Norte)</span>' : '') +
           (p.zona === 'REVISAR' ? ' <span style="background:#FEF3C7;color:#B45309;border-radius:10px;padding:1px 8px;font-size:10px;font-weight:700;">🟡 ZONA PARCIAL — confirma que la dirección esté dentro de ruta</span>' : '') + '</div>') +
       (p.notaCliente ? '<div style="font-size:11px;margin-top:4px;color:#6B6560;">📝 ' + htmlSeguro(p.notaCliente) + '</div>' : '') +
       '<div style="font-size:12px;margin-top:6px;background:#F5F2EE;border-radius:8px;padding:8px;">' +
@@ -16464,7 +16477,7 @@ function poConvertirANota(id) {
     cpEntrega: p.direccion ? (p.direccion.cp || null) : null,
     modoEntrega: p.modoEntrega || 'envio'
   };
-  db.collection('cotizaciones').add(cot).then(function(ref){
+  agregarCotizacionFolioLibre(cot).then(function(ref){
     cot._docId = ref.id;
     cotizaciones.unshift(cot);
     folioActual++;
@@ -16582,6 +16595,7 @@ function poMostrarResultadoLink(cot, d) {
       '<button class="btn btn-gris" onclick="poCopiarLink()" style="flex:1;font-size:12px;padding:8px;">📋 Copiar mensaje</button>' +
       (cot.clienteTel ? '<button class="btn btn-verde" onclick="poEnviarLinkWA()" style="flex:1;font-size:12px;padding:8px;">📱 Enviar por WhatsApp</button>' : '') +
     '</div>' +
+    (d.zona === 'CON_FLETE' ? '<div style="background:#FFEDD5;color:#C2410C;border-radius:6px;padding:6px 8px;font-size:11px;font-weight:700;margin-top:8px;">🟠 Zona al norte de Eje 3 Norte: el envío siempre paga flete, aunque pase del monto de envío gratis.</div>' : '') +
     (d.zona === 'REVISAR' ? '<div style="background:#FEF3C7;color:#B45309;border-radius:6px;padding:6px 8px;font-size:11px;font-weight:700;margin-top:8px;">🟡 Ese CP está en una alcaldía que cubrimos solo en parte. Confirma con el cliente que la dirección quede dentro de ruta antes de mandarle el link.</div>' : '') +
     '<div style="font-size:10px;color:#6B6560;margin-top:6px;">Es de un solo uso. Cuando el cliente pague, la cotización se marca PAGADA sola y te avisa la bandeja 🌐.</div>' +
   '</div>';
@@ -16699,6 +16713,250 @@ function shEjecutar(modo) {
     shSync.cargando = false; shRender();
     alert('⚠️ ' + (e.message || 'Error con Shopify'));
   });
+}
+</script>
+<script>
+// ════ FASE 4 — Bandeja "Seguimiento Matutino" (Línea B · agente IA) ════
+// Lee wa_conversaciones en tiempo real. Avisa con sonido SOLO cuando una conversación pasa a
+// "Necesita a Ivette" (las ventas pagadas ya suenan por la bandeja de pedidos en línea).
+// Si Ventas/Director escriben desde aquí, el agente se pausa en esa conversación.
+var WA_ROLES = ['Ventas', 'Gerencia', 'Director'];
+var waUnsub = null, waMsgUnsub = null, waLista = [], waPrimera = true, waAbierta = null, waFiltro = 'atencion', waMensajes = [], waTimer = null;
+var WA_ESTADOS = {
+  AGENTE:            { t: '🤖 Agente atendiendo', c: '#2563EB', bg: '#DBEAFE' },
+  LINK_ENVIADO:      { t: '🔗 Link enviado',      c: '#7C3AED', bg: '#EDE9FE' },
+  NECESITA_A_IVETTE: { t: '🙋 Necesita a Ivette', c: '#DC2626', bg: '#FEE2E2' },
+  PAUSADO:           { t: '✋ Atendido por mostrador', c: '#B45309', bg: '#FEF3C7' },
+  VENTA_PAGADA:      { t: '✅ Venta pagada',      c: '#15803D', bg: '#DCFCE7' },
+  CERRADO:           { t: '📁 Cerrado',           c: '#6B6560', bg: '#F0EDE8' }
+};
+
+function waEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function waHora(ts){ if(!ts) return ''; var d = new Date(ts), hoy = new Date(); return d.toDateString() === hoy.toDateString() ? d.toLocaleTimeString('es-MX', {hour:'2-digit', minute:'2-digit'}) : d.toLocaleDateString('es-MX', {day:'2-digit', month:'short'}) + ' ' + d.toLocaleTimeString('es-MX', {hour:'2-digit', minute:'2-digit'}); }
+function waVentanaMs(c){ return c && c.ultimoMensajeCliente ? Math.max(0, c.ultimoMensajeCliente + 86400000 - Date.now()) : 0; }
+function waVentanaTxt(c){ var ms = waVentanaMs(c); if(!ms) return '⛔ Ventana de 24 h vencida'; var h = Math.floor(ms/3600000), m = Math.floor(ms%3600000/60000); return '⏱️ Quedan ' + h + ' h ' + m + ' min para responder gratis'; }
+function waTel10(t){ var d = String(t||'').replace(/\D/g,''); if(d.length === 13 && d.indexOf('521') === 0) d = d.slice(3); else if(d.length === 12 && d.indexOf('52') === 0) d = d.slice(2); return d; }
+function waNombre(c){ return c.nombreCliente || c.nombreWA || ('+' + c.telefono); }
+function waPendientes(){ return waLista.filter(function(c){ return c.estado === 'NECESITA_A_IVETTE'; }); }
+
+function iniciarBandejaWA() {
+  detenerBandejaWA();
+  if(!db || !currentUser || WA_ROLES.indexOf(currentUser.role) === -1) return;
+  waPrimera = true;
+  var desde = Date.now() - 14 * 86400000;
+  waUnsub = db.collection('wa_conversaciones').where('ultimoMensajeTs', '>=', desde).orderBy('ultimoMensajeTs', 'desc').limit(150).onSnapshot(function(snap){
+    var previos = {}; waLista.forEach(function(c){ previos[c._id] = c.estado; });
+    waLista = []; snap.forEach(function(d){ waLista.push(Object.assign({ _id: d.id }, d.data())); });
+    if(!waPrimera) {
+      waLista.forEach(function(c){
+        if(c.estado === 'NECESITA_A_IVETTE' && previos[c._id] !== 'NECESITA_A_IVETTE') {
+          showToast('🙋 Línea B: ' + waNombre(c) + ' necesita atención — ' + ((c.escalado && c.escalado.motivo) || ''));
+          if(typeof reproducirAvisoPedido === 'function') reproducirAvisoPedido();
+        }
+      });
+    } else if(waPendientes().length) {
+      showToast('🙋 Línea B: ' + waPendientes().length + ' conversación(es) esperan a mostrador');
+    }
+    waPrimera = false;
+    waRenderBoton();
+    if(document.getElementById('wa-modal')) waRender();
+  }, function(e){ console.log('Error escuchando Línea B:', e); });
+  waTimer = setInterval(function(){ if(document.getElementById('wa-modal')) waRender(true); }, 60000);
+}
+function detenerBandejaWA() {
+  if(waUnsub) { try { waUnsub(); } catch(e) {} waUnsub = null; }
+  if(waMsgUnsub) { try { waMsgUnsub(); } catch(e) {} waMsgUnsub = null; }
+  if(waTimer) { clearInterval(waTimer); waTimer = null; }
+  waLista = []; waAbierta = null;
+  var b = document.getElementById('wa-boton'); if(b) b.remove();
+  var m = document.getElementById('wa-modal'); if(m) m.remove();
+}
+
+function waRenderBoton() {
+  var b = document.getElementById('wa-boton');
+  if(!b) { b = document.createElement('button'); b.id = 'wa-boton'; b.onclick = abrirBandejaWA; document.body.appendChild(b); }
+  var pend = waPendientes().length;
+  var noLeidos = waLista.reduce(function(s, c){ return s + (c.noLeidos || 0); }, 0);
+  b.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:9997;border:none;border-radius:30px;padding:12px 16px;font-family:\'Barlow\',sans-serif;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.25);' +
+    (pend ? 'background:#DC2626;color:#fff;animation:poPulso 1.2s infinite;' : 'background:#16A34A;color:#fff;');
+  b.innerHTML = '💬 Línea B' + (pend ? ' · ' + pend + ' por atender' : (noLeidos ? ' · ' + noLeidos : ''));
+}
+
+// Interruptor general del agente (solo Director/Gerencia): config_integraciones/general.whatsapp.agenteActivo
+var waAgenteGlobal = null;
+function waCargarGlobal() {
+  db.collection('config_integraciones').doc('general').get().then(function(d){
+    var w = (d.exists && d.data().whatsapp) || {};
+    waAgenteGlobal = !!w.agenteActivo;
+    if(document.getElementById('wa-modal')) waRender();
+  }).catch(function(){});
+}
+function waHtmlSwitchGlobal() {
+  if(typeof puedeDevolverSaldoFavor !== 'function' || !puedeDevolverSaldoFavor() || waAgenteGlobal === null) return '';
+  return '<label style="font-size:12px;font-weight:700;display:flex;align-items:center;gap:4px;border:1.5px solid ' + (waAgenteGlobal ? '#16A34A' : '#DC2626') + ';border-radius:16px;padding:4px 10px;">' +
+    '<input type="checkbox" ' + (waAgenteGlobal ? 'checked' : '') + ' onchange="waSwitchGlobal(this.checked)"> 🤖 Agente ' + (waAgenteGlobal ? '<span style="color:#16A34A;">ENCENDIDO</span>' : '<span style="color:#DC2626;">APAGADO</span>') + '</label>';
+}
+function waSwitchGlobal(activo) {
+  if(activo && !confirm('¿Encender el agente de la Línea B?\n\nDesde ahora contestará solo a todos los clientes que escriban a la Línea B.')) { waRender(); return; }
+  db.collection('config_integraciones').doc('general').set({ whatsapp: { agenteActivo: !!activo } }, { merge: true }).then(function(){
+    waAgenteGlobal = !!activo; waRender(); showToast(activo ? '🤖 Agente encendido' : '✋ Agente apagado');
+  }).catch(function(e){ showToast('⚠️ ' + e.message); waRender(); });
+}
+
+function abrirBandejaWA() {
+  waCargarGlobal();
+  var m = document.getElementById('wa-modal');
+  if(!m) {
+    m = document.createElement('div'); m.id = 'wa-modal';
+    m.style.cssText = 'position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,0.55);display:flex;justify-content:center;align-items:stretch;';
+    m.onclick = function(e){ if(e.target === m) cerrarBandejaWA(); };
+    document.body.appendChild(m);
+    if(!document.getElementById('wa-estilos')) {
+      var st = document.createElement('style'); st.id = 'wa-estilos';
+      st.textContent = '#wa-caja{background:#fff;width:100%;max-width:980px;display:flex;flex-direction:column;}' +
+        '@media(min-width:760px){#wa-modal{padding:20px}#wa-caja{border-radius:14px;max-height:calc(100vh - 40px)}}' +
+        '#wa-cuerpo{flex:1;display:flex;min-height:0}#wa-lista{width:100%;overflow-y:auto}#wa-chat{display:none;flex:1;flex-direction:column;min-width:0}' +
+        '@media(min-width:760px){#wa-lista{width:330px;border-right:1px solid #E0DBD3}#wa-chat{display:flex}}' +
+        '#wa-modal.chat-abierto #wa-lista{display:none}#wa-modal.chat-abierto #wa-chat{display:flex}' +
+        '@media(min-width:760px){#wa-modal.chat-abierto #wa-lista{display:block}}' +
+        '.wa-item{padding:12px 14px;border-bottom:1px solid #F0EDE8;cursor:pointer}.wa-item:hover,.wa-item.sel{background:#FAF7F2}' +
+        '.wa-burb{max-width:82%;padding:8px 11px;border-radius:12px;margin:4px 0;font-size:14px;line-height:1.35;white-space:pre-wrap;word-wrap:break-word}' +
+        '.wa-chip{display:inline-block;border-radius:10px;padding:2px 8px;font-size:11px;font-weight:700}' +
+        '#wa-msgs{flex:1;overflow-y:auto;padding:10px 12px;background:#EFEAE2}';
+      document.head.appendChild(st);
+    }
+  }
+  waRender();
+}
+function cerrarBandejaWA() {
+  if(waMsgUnsub) { try { waMsgUnsub(); } catch(e) {} waMsgUnsub = null; }
+  waAbierta = null;
+  var m = document.getElementById('wa-modal'); if(m) m.remove();
+}
+
+function waFiltrada() {
+  return waLista.filter(function(c){
+    if(waFiltro === 'atencion') return c.estado === 'NECESITA_A_IVETTE' || (c.noLeidos > 0 && c.estado !== 'CERRADO');
+    if(waFiltro === 'links') return c.estado === 'LINK_ENVIADO';
+    if(waFiltro === 'pagadas') return c.estado === 'VENTA_PAGADA';
+    return true;
+  }).sort(function(a, b){
+    var pa = a.estado === 'NECESITA_A_IVETTE' ? 1 : 0, pb = b.estado === 'NECESITA_A_IVETTE' ? 1 : 0;
+    return pb - pa || (b.ultimoMensajeTs || 0) - (a.ultimoMensajeTs || 0);
+  });
+}
+
+function waRender(soloReloj) {
+  var m = document.getElementById('wa-modal'); if(!m) return;
+  if(soloReloj && waAbierta) { var r = document.getElementById('wa-reloj'); var c0 = waLista.find(function(x){ return x._id === waAbierta; }); if(r && c0) r.textContent = waVentanaTxt(c0); return; }
+  var taPrev = document.getElementById('wa-texto'); var borrador = taPrev ? taPrev.value : '';
+  m.className = waAbierta ? 'chat-abierto' : '';
+  var filtros = [['atencion', '🙋 Por atender'], ['links', '🔗 Links'], ['pagadas', '✅ Pagadas'], ['todas', 'Todas']];
+  var lista = waFiltrada();
+  var html = '<div id="wa-caja">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid #E0DBD3;">' +
+      '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:21px;letter-spacing:1px;">💬 SEGUIMIENTO MATUTINO · LÍNEA B</div>' +
+      '<div style="display:flex;gap:8px;align-items:center;">' + waHtmlSwitchGlobal() +
+      '<button class="btn btn-gris" onclick="cerrarBandejaWA()" style="font-size:12px;padding:6px 12px;">Cerrar</button></div></div>' +
+    '<div id="wa-cuerpo"><div id="wa-lista">' +
+      '<div style="display:flex;gap:6px;padding:10px;flex-wrap:wrap;border-bottom:1px solid #F0EDE8;">' +
+      filtros.map(function(f){ return '<button onclick="waFiltro=\'' + f[0] + '\';waRender()" style="border:1px solid ' + (waFiltro === f[0] ? '#1A1A1A' : '#E0DBD3') + ';background:' + (waFiltro === f[0] ? '#1A1A1A' : '#fff') + ';color:' + (waFiltro === f[0] ? '#fff' : '#1A1A1A') + ';border-radius:16px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer;">' + f[1] + '</button>'; }).join('') +
+      '</div>';
+  if(!lista.length) html += '<div style="padding:24px;text-align:center;color:#6B6560;font-size:13px;">Nada por aquí 🎉</div>';
+  lista.forEach(function(c){
+    var e = WA_ESTADOS[c.estado] || WA_ESTADOS.AGENTE;
+    html += '<div class="wa-item' + (waAbierta === c._id ? ' sel' : '') + '" onclick="waAbrirChat(\'' + waEsc(c._id) + '\')">' +
+      '<div style="display:flex;justify-content:space-between;gap:8px;"><b style="font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + waEsc(waNombre(c)) + '</b><span style="font-size:11px;color:#6B6560;white-space:nowrap;">' + waHora(c.ultimoMensajeTs) + '</span></div>' +
+      '<div style="font-size:12px;color:#6B6560;margin:3px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + waEsc(c.ultimoTexto || '') + '</div>' +
+      '<span class="wa-chip" style="color:' + e.c + ';background:' + e.bg + ';">' + e.t + '</span>' +
+      (c.noLeidos ? ' <span class="wa-chip" style="background:#16A34A;color:#fff;">' + c.noLeidos + '</span>' : '') +
+      (c.folio ? ' <span class="wa-chip" style="background:#F0EDE8;color:#1A1A1A;">' + waEsc(c.folio) + '</span>' : '') + '</div>';
+  });
+  html += '</div><div id="wa-chat">' + waHtmlChat() + '</div></div></div>';
+  m.innerHTML = html;
+  var taNuevo = document.getElementById('wa-texto'); if(taNuevo && borrador) taNuevo.value = borrador;
+  var box = document.getElementById('wa-msgs'); if(box) box.scrollTop = box.scrollHeight;
+}
+
+function waHtmlChat() {
+  var c = waLista.find(function(x){ return x._id === waAbierta; });
+  if(!c) return '<div style="margin:auto;color:#6B6560;font-size:13px;padding:20px;">Elige una conversación</div>';
+  var e = WA_ESTADOS[c.estado] || WA_ESTADOS.AGENTE;
+  var vencida = !waVentanaMs(c);
+  var h = '<div style="padding:10px 12px;border-bottom:1px solid #E0DBD3;">' +
+    '<div style="display:flex;align-items:center;gap:8px;"><button onclick="waAbierta=null;waRender()" class="btn btn-gris" style="padding:4px 10px;font-size:13px;">←</button>' +
+      '<div style="min-width:0;"><b style="font-size:15px;">' + waEsc(waNombre(c)) + '</b><div style="font-size:12px;color:#6B6560;">+' + waEsc(c.telefono) + (c.cp ? ' · CP ' + waEsc(c.cp) + ' (' + waEsc(c.zona || '') + ')' : '') + '</div></div></div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;">' +
+      '<span class="wa-chip" style="color:' + e.c + ';background:' + e.bg + ';">' + e.t + '</span>' +
+      '<span id="wa-reloj" class="wa-chip" style="background:' + (vencida ? '#FEE2E2;color:#DC2626' : '#F0EDE8;color:#1A1A1A') + ';">' + waVentanaTxt(c) + '</span>' +
+      '<label style="font-size:12px;display:flex;align-items:center;gap:4px;margin-left:auto;"><input type="checkbox" ' + (c.agenteActivo !== false ? 'checked' : '') + ' onchange="waSwitchAgente(\'' + waEsc(c._id) + '\', this.checked)"> 🤖 Agente ' + (c.agenteActivo !== false ? 'activo' : 'en pausa') + '</label>' +
+    '</div>';
+  if(c.escalado && c.estado === 'NECESITA_A_IVETTE') h += '<div style="background:#FEE2E2;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:12px;"><b>Motivo:</b> ' + waEsc(c.escalado.motivo) + (c.escalado.resumen ? '<br><b>Resumen:</b> ' + waEsc(c.escalado.resumen) : '') + '</div>';
+  if(c.folio) h += '<div style="font-size:12px;margin-top:6px;">🧾 ' + waEsc(c.folio) + (c.montoLink ? ' · link por $' + Number(c.montoLink).toLocaleString('es-MX') : '') + (c.estado === 'VENTA_PAGADA' ? ' · <b style="color:#15803D;">PAGADO</b>' : '') + '</div>';
+  h += '</div><div id="wa-msgs">';
+  if(!waMensajes.length) h += '<div style="text-align:center;color:#6B6560;font-size:12px;padding:20px;">Cargando…</div>';
+  waMensajes.forEach(function(msg){
+    var cli = msg.de === 'cliente';
+    var color = cli ? '#fff' : (msg.de === 'humano' ? '#FDE68A' : '#D9FDD3');
+    var quien = cli ? '' : (msg.de === 'humano' ? '👤 ' + (msg.autorNombre || 'Mostrador') : '🤖 Agente');
+    var cuerpo = waEsc(msg.texto || '');
+    if(msg.tipo === 'image') cuerpo = '📷 Foto' + (cuerpo ? ': ' + cuerpo : '');
+    if(msg.tipo === 'audio') cuerpo = '🎤 Nota de voz' + (msg.transcripcion ? ': <i>' + waEsc(msg.transcripcion) + '</i>' : '');
+    cuerpo = cuerpo.replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+    h += '<div style="display:flex;justify-content:' + (cli ? 'flex-start' : 'flex-end') + ';"><div class="wa-burb" style="background:' + color + ';">' +
+      (quien ? '<div style="font-size:10px;font-weight:700;color:#6B6560;margin-bottom:2px;">' + quien + '</div>' : '') + cuerpo +
+      '<div style="font-size:10px;color:#6B6560;text-align:right;margin-top:2px;">' + waHora(msg.ts) + '</div></div></div>';
+  });
+  h += '</div><div style="padding:10px;border-top:1px solid #E0DBD3;">';
+  if(vencida) {
+    h += '<div style="font-size:12px;color:#6B6560;margin-bottom:6px;">Ya pasaron 24 h desde su último mensaje: Meta solo permite escribirle con plantilla. Escríbele desde la Línea A:</div>' +
+      '<a class="btn btn-verde" style="display:block;text-align:center;text-decoration:none;" target="_blank" rel="noopener" href="https://wa.me/52' + waTel10(c.telefono) + '?text=' + encodeURIComponent('Hola ' + (c.nombreCliente || c.nombreWA || '') + ', te escribo de Materiales Troncoso por tu cotización.') + '">📱 Escribirle desde la Línea A</a>';
+  } else {
+    h += '<div style="display:flex;gap:8px;"><textarea id="wa-texto" rows="2" placeholder="Escribe como mostrador (pausa al agente)…" style="flex:1;border:1.5px solid #E0DBD3;border-radius:10px;padding:8px;font-family:inherit;font-size:14px;resize:none;"></textarea>' +
+      '<button id="wa-enviar" class="btn btn-naranja" onclick="waEnviar(\'' + waEsc(c._id) + '\')" style="padding:0 16px;">Enviar</button></div>';
+  }
+  h += '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">' +
+    (c.estado !== 'CERRADO' ? '<button class="btn btn-gris" style="font-size:12px;padding:6px 10px;" onclick="waCambiarEstado(\'' + waEsc(c._id) + '\', \'CERRADO\')">📁 Cerrar caso</button>' : '<button class="btn btn-gris" style="font-size:12px;padding:6px 10px;" onclick="waCambiarEstado(\'' + waEsc(c._id) + '\', \'PAUSADO\')">Reabrir</button>') +
+    '</div></div>';
+  return h;
+}
+
+function waAbrirChat(id) {
+  waAbierta = id; waMensajes = [];
+  if(waMsgUnsub) { try { waMsgUnsub(); } catch(e) {} }
+  waMsgUnsub = db.collection('wa_conversaciones').doc(id).collection('mensajes').orderBy('ts', 'asc').limitToLast(120).onSnapshot(function(snap){
+    waMensajes = []; snap.forEach(function(d){ waMensajes.push(d.data()); });
+    if(waAbierta === id) waRender();
+  }, function(e){ console.log('Error mensajes Línea B:', e); });
+  var c = waLista.find(function(x){ return x._id === id; });
+  if(c && c.noLeidos) db.collection('wa_conversaciones').doc(id).update({ noLeidos: 0, vistoPor: currentUser.name || currentUser.email || '', vistoEn: Date.now() }).catch(function(){});
+  waRender();
+}
+
+function waSwitchAgente(id, activo) {
+  var c = waLista.find(function(x){ return x._id === id; }); if(!c) return;
+  var cambios = { agenteActivo: !!activo };
+  cambios.estado = activo ? (c.estado === 'VENTA_PAGADA' ? 'VENTA_PAGADA' : (c.folio && c.estado !== 'NECESITA_A_IVETTE' ? 'LINK_ENVIADO' : 'AGENTE')) : (c.estado === 'NECESITA_A_IVETTE' || c.estado === 'VENTA_PAGADA' ? c.estado : 'PAUSADO');
+  db.collection('wa_conversaciones').doc(id).update(cambios).then(function(){
+    showToast(activo ? '🤖 Agente reactivado en esta conversación' : '✋ Agente en pausa en esta conversación');
+  }).catch(function(e){ showToast('⚠️ ' + e.message); waRender(); });
+}
+
+function waCambiarEstado(id, estado) {
+  var cambios = { estado: estado };
+  if(estado === 'CERRADO') cambios.agenteActivo = false;
+  db.collection('wa_conversaciones').doc(id).update(cambios).catch(function(e){ showToast('⚠️ ' + e.message); });
+}
+
+function waEnviar(id) {
+  var ta = document.getElementById('wa-texto'); var txt = ta ? ta.value.trim() : '';
+  if(!txt) return;
+  var btn = document.getElementById('wa-enviar'); if(btn) { btn.disabled = true; btn.textContent = '…'; }
+  firebase.functions().httpsCallable('enviarMensajeWhatsApp')({ telefono: id, texto: txt, autorNombre: currentUser.name || '' }).then(function(){
+    if(ta) ta.value = '';
+    showToast('✅ Enviado · el agente quedó en pausa en esta conversación');
+  }).catch(function(e){ alert('⚠️ ' + (e.message || 'No se pudo enviar')); })
+    .finally(function(){ var b = document.getElementById('wa-enviar'); if(b) { b.disabled = false; b.textContent = 'Enviar'; } });
 }
 </script>
 </body>

@@ -122,6 +122,20 @@ service cloud.firestore {
              .hasOnly(['status', 'vistoPor', 'vistoEn', 'pedidoCRMId', 'convertidoPor', 'convertidoEn', 'notaInterna'])
         && request.resource.data.status in ['PAGADO_POR_ENVIAR', 'CONVERTIDO', 'CANCELADO'];
     }
+    // Línea B de WhatsApp: las escriben las funciones. El personal lee, marca leído,
+    // pausa/reactiva al agente y cierra casos; los mensajes solo se mandan por la función.
+    match /wa_conversaciones/{tel} {
+      allow read: if esStaff();
+      allow create, delete: if false;
+      allow update: if esStaff()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['agenteActivo', 'estado', 'noLeidos', 'vistoPor', 'vistoEn', 'notaInterna', 'atendidoPor'])
+        && request.resource.data.estado in ['AGENTE', 'LINK_ENVIADO', 'NECESITA_A_IVETTE', 'PAUSADO', 'VENTA_PAGADA', 'CERRADO'];
+      match /mensajes/{id} {
+        allow read: if esStaff();
+        allow write: if false;
+      }
+    }
     // Bitácora de webhooks: solo lectura para Director/Gerencia
     match /webhook_eventos/{id} {
       allow read: if esAdmin();

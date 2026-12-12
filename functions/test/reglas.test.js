@@ -136,3 +136,18 @@ test('Staff igual que firestore.rules', () => {
   const correos = [...bloque.matchAll(/'([a-z]+@troncoso-crm\.com)'/g)].map(m => m[1]).sort();
   assert.deepStrictEqual(correos, R.STAFF.slice().sort());
 });
+
+test('zona CON_FLETE: se entrega pero siempre paga flete', () => {
+  const cfg = R.mezclarConfig({ tarifaFlete: 500, cpRangosConFlete: [{ ini: '07300', fin: '07399' }], cpSueltosConFlete: ['06200'] });
+  assert.strictEqual(R.zonaCP('07320', cfg), 'CON_FLETE');
+  assert.strictEqual(R.zonaCP('06200', cfg), 'CON_FLETE');   // suelto gana sobre rango cubierto 06xxx
+  assert.strictEqual(R.zonaCP('06300', cfg), 'CUBIERTA');
+  assert.ok(R.cpEntregable('07320', cfg));
+  const c = R.calcularCobro(3000, 'envio', cfg, 'CON_FLETE');
+  assert.strictEqual(c.flete, 500);
+  assert.strictEqual(c.total, 3500);
+  assert.strictEqual(c.envioGratis, false);
+  assert.strictEqual(c.faltaParaEnvioGratis, 0);
+  assert.strictEqual(R.calcularCobro(3000, 'recoge', cfg, 'CON_FLETE').flete, 0);
+  assert.strictEqual(R.calcularCobro(3000, 'envio', cfg, 'CUBIERTA').flete, 0);
+});
