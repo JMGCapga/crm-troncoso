@@ -16889,7 +16889,7 @@ function waHtmlChat() {
     '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;">' +
       '<span class="wa-chip" style="color:' + e.c + ';background:' + e.bg + ';">' + e.t + '</span>' +
       '<span id="wa-reloj" class="wa-chip" style="background:' + (vencida ? '#FEE2E2;color:#DC2626' : '#F0EDE8;color:#1A1A1A') + ';">' + waVentanaTxt(c) + '</span>' +
-      '<label style="font-size:12px;display:flex;align-items:center;gap:4px;margin-left:auto;"><input type="checkbox" ' + (c.agenteActivo !== false ? 'checked' : '') + ' onchange="waSwitchAgente(\'' + waEsc(c._id) + '\', this.checked)"> 🤖 Agente ' + (c.agenteActivo !== false ? 'activo' : 'en pausa') + '</label>' +
+      '<label style="font-size:12px;display:flex;align-items:center;gap:4px;margin-left:auto;"><input type="checkbox" ' + (c.agenteActivo !== false ? 'checked' : '') + ' onchange="waSwitchAgente(\'' + waEsc(c._id) + '\', this.checked)"> ' + (c.agenteActivo !== false ? '<b style="color:#1e8e3e;">🤖 Agente activo en este chat</b>' : '<b style="color:#c5221f;">⏸ Agente pausado · palomea para reactivar</b>') + '</label>' +
     '</div>';
   if(c.escalado && c.estado === 'NECESITA_A_IVETTE') h += '<div style="background:#FEE2E2;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:12px;"><b>Motivo:</b> ' + waEsc(c.escalado.motivo) + (c.escalado.resumen ? '<br><b>Resumen:</b> ' + waEsc(c.escalado.resumen) : '') + '</div>';
   if(c.folio) h += '<div style="font-size:12px;margin-top:6px;">🧾 ' + waEsc(c.folio) + (c.montoLink ? ' · link por $' + Number(c.montoLink).toLocaleString('es-MX') : '') + (c.estado === 'VENTA_PAGADA' ? ' · <b style="color:#15803D;">PAGADO</b>' : '') + '</div>';
