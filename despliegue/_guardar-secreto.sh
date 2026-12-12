@@ -9,7 +9,7 @@ NOMBRE="$1"; PATRON="$2"; DESC="$3"
 restaurar() { stty echo 2>/dev/null || true; }
 trap restaurar EXIT
 echo "Pega $DESC y presiona Enter (no se verá lo que pegas):"
-stty -echo
+stty -echo 2>/dev/null || true
 IFS= read -r VALOR
 sleep 1.5
 while IFS= read -r -t 0.3 _sobra; do :; done   # descarta el pegado repetido
