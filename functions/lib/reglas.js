@@ -26,9 +26,10 @@ const DEFAULTS = {
     ['01000', '01999'],   // Álvaro Obregón (solo antes de Periférico)
     ['11000', '11999'],   // Miguel Hidalgo (resto)
     ['14000', '14999'],   // Tlalpan (hasta el centro)
-    ['16000', '16999'],   // Xochimilco (hasta el centro)
-    ['57000', '57999']    // Nezahualcóyotl (parte cercana)
+    ['16000', '16999']    // Xochimilco (hasta el centro)
   ],
+  // Nezahualcóyotl (aprobado 12 dic 2026): gratis al poniente de Av. de las Torres / Carmelo Pérez
+  // (continuación de República Federal Sur). Al oriente de esa avenida y el resto del Edomex = FUERA.
   // Azcapotzalco (02xxx) y GAM (07xxx) van por CP suelto (aprobado por José Manuel, 12 dic 2026):
   // sur del Eje 3 Norte (Cuitláhuac / Robles Domínguez / Noé) y Aragón = CUBIERTA;
   // norte del Eje 3 hasta Lindavista, franjas que cruza el Eje 3 y poniente de Azcapotzalco = CON_FLETE;
@@ -49,6 +50,10 @@ const DEFAULTS = {
   ],
   // Ajustes finos por CP (ganan sobre los rangos):
   cpSueltosCubiertos: [
+    '57200', '57205', '57210', '57300', '57310', '57400', '57410', '57420', '57430', '57440',
+    '57450', '57460', '57500', '57510', '57520', '57530', '57600', '57610', '57620', '57630',
+    '57700', '57708', '57709', '57710', '57719', '57720', '57739', '57740', '57750', '57760',
+    '57820', '57900', '57910', '57920', '57930', '57950',
     '02080', '02090', '02099', '02500', '02800', '02810', '02830', '02840', '02860', '02870',
     '02910', '02920', '02930', '02950', '02960', '02970', '02980', '02990', '07470', '07480',
     '07500', '07509', '07530', '07570', '07820', '07830', '07838', '07839', '07850', '07858',
