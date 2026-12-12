@@ -18,7 +18,7 @@ if ! printf '%s' "$VALOR" | grep -Eq "$PATRON"; then
   echo "❌ Eso no parece $DESC (largo ${#VALOR}). No se guardó nada. Vuelve a intentarlo."
   exit 1
 fi
-printf '%s' "$VALOR" </dev/null | firebase functions:secrets:set "$NOMBRE" --data-file=- --non-interactive >/dev/null </dev/null
+printf '%s' "$VALOR" | firebase functions:secrets:set "$NOMBRE" --data-file=- --non-interactive >/dev/null
 unset VALOR
 # El eco sigue apagado: cualquier pegado repetido que llegue tarde se descarta aquí, sin verse.
 sleep 2
