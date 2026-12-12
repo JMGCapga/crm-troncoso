@@ -279,7 +279,7 @@ test('conversación: valida CP, cotiza, genera link de Stripe con cotización en
 test('zona REVISAR: no deja generar link con envío; el agente recibe el error', async () => {
   const m = await llegaMensaje({ type: 'text', text: { body: 'mándamelo al 07100' } });
   guionClaude = [
-    herramienta('generar_link_pago', { items: [{ clave: '100111', cantidad: 10 }], modo: 'envio', cp: '01000', nombre: 'X' }),
+    herramienta('generar_link_pago', { items: [{ clave: '100111', cantidad: 10 }], modo: 'envio', cp: '01200', nombre: 'X' }),
     texto('Esa zona la confirma mostrador.')
   ];
   await disparaAgente(m.id);
