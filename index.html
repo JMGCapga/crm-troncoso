@@ -16782,7 +16782,29 @@ function waRenderBoton() {
   b.innerHTML = '💬 Línea B' + (pend ? ' · ' + pend + ' por atender' : (noLeidos ? ' · ' + noLeidos : ''));
 }
 
+// Interruptor general del agente (solo Director/Gerencia): config_integraciones/general.whatsapp.agenteActivo
+var waAgenteGlobal = null;
+function waCargarGlobal() {
+  db.collection('config_integraciones').doc('general').get().then(function(d){
+    var w = (d.exists && d.data().whatsapp) || {};
+    waAgenteGlobal = !!w.agenteActivo;
+    if(document.getElementById('wa-modal')) waRender();
+  }).catch(function(){});
+}
+function waHtmlSwitchGlobal() {
+  if(typeof puedeDevolverSaldoFavor !== 'function' || !puedeDevolverSaldoFavor() || waAgenteGlobal === null) return '';
+  return '<label style="font-size:12px;font-weight:700;display:flex;align-items:center;gap:4px;border:1.5px solid ' + (waAgenteGlobal ? '#16A34A' : '#DC2626') + ';border-radius:16px;padding:4px 10px;">' +
+    '<input type="checkbox" ' + (waAgenteGlobal ? 'checked' : '') + ' onchange="waSwitchGlobal(this.checked)"> 🤖 Agente ' + (waAgenteGlobal ? '<span style="color:#16A34A;">ENCENDIDO</span>' : '<span style="color:#DC2626;">APAGADO</span>') + '</label>';
+}
+function waSwitchGlobal(activo) {
+  if(activo && !confirm('¿Encender el agente de la Línea B?\n\nDesde ahora contestará solo a todos los clientes que escriban a la Línea B.')) { waRender(); return; }
+  db.collection('config_integraciones').doc('general').set({ whatsapp: { agenteActivo: !!activo } }, { merge: true }).then(function(){
+    waAgenteGlobal = !!activo; waRender(); showToast(activo ? '🤖 Agente encendido' : '✋ Agente apagado');
+  }).catch(function(e){ showToast('⚠️ ' + e.message); waRender(); });
+}
+
 function abrirBandejaWA() {
+  waCargarGlobal();
   var m = document.getElementById('wa-modal');
   if(!m) {
     m = document.createElement('div'); m.id = 'wa-modal';
@@ -16834,7 +16856,8 @@ function waRender(soloReloj) {
   var html = '<div id="wa-caja">' +
     '<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid #E0DBD3;">' +
       '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:21px;letter-spacing:1px;">💬 SEGUIMIENTO MATUTINO · LÍNEA B</div>' +
-      '<button class="btn btn-gris" onclick="cerrarBandejaWA()" style="font-size:12px;padding:6px 12px;">Cerrar</button></div>' +
+      '<div style="display:flex;gap:8px;align-items:center;">' + waHtmlSwitchGlobal() +
+      '<button class="btn btn-gris" onclick="cerrarBandejaWA()" style="font-size:12px;padding:6px 12px;">Cerrar</button></div></div>' +
     '<div id="wa-cuerpo"><div id="wa-lista">' +
       '<div style="display:flex;gap:6px;padding:10px;flex-wrap:wrap;border-bottom:1px solid #F0EDE8;">' +
       filtros.map(function(f){ return '<button onclick="waFiltro=\'' + f[0] + '\';waRender()" style="border:1px solid ' + (waFiltro === f[0] ? '#1A1A1A' : '#E0DBD3') + ';background:' + (waFiltro === f[0] ? '#1A1A1A' : '#fff') + ';color:' + (waFiltro === f[0] ? '#fff' : '#1A1A1A') + ';border-radius:16px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer;">' + f[1] + '</button>'; }).join('') +

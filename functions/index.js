@@ -471,8 +471,11 @@ exports.sincronizarShopify = onCall({ secrets: [SHOPIFY_CLIENT_ID, SHOPIFY_CLIEN
 // ════════════════════════════════════════════════════════════
 const WA_SECRETOS = [WHATSAPP_TOKEN, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN, ANTHROPIC_API_KEY, OPENAI_API_KEY];
 
+// El ID del número viene de config (Firestore) o, si no, de functions/.env (WHATSAPP_PHONE_NUMBER_ID)
 function waCfg(cfg) {
-  return Object.assign({ phoneNumberId: null, agenteActivo: false, modelo: A.MODELO }, cfg.whatsapp || {});
+  const w = Object.assign({ phoneNumberId: null, agenteActivo: false, modelo: A.MODELO }, cfg.whatsapp || {});
+  if (!w.phoneNumberId) w.phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID || null;
+  return w;
 }
 function clienteWA(cfg) {
   const w = waCfg(cfg);
