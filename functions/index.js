@@ -554,7 +554,11 @@ async function llamarClaude(payload) {
 function herramientasReales(tel, conv, cfg, catalogo) {
   return async function (nombre, input) {
     if (nombre === 'buscar_producto') {
-      return { resultados: A.buscarEnCatalogo(catalogo, input.consulta, 8).map(function (c) { return { clave: c.clave, desc: c.desc, precio: c.precio1, escalas: c.escalas }; }) };
+      const resultados = A.buscarEnCatalogo(catalogo, input.consulta, 8).map(function (c) { return { clave: c.clave, desc: c.desc, precio: c.precio1, escalas: c.escalas }; });
+      const sinPrecio = A.buscarEnCatalogo(catalogo.sinPrecio || [], input.consulta, 5).map(function (c) { return c.desc; });
+      const r = { resultados: resultados };
+      if (sinPrecio.length) { r.sinPrecio = sinPrecio; r.nota = 'Estos SÍ los manejamos pero no tienen precio capturado: no inventes precio; confirma que sí hay y escala a Ivette con motivo "Material sin precio".'; }
+      return r;
     }
     if (nombre === 'validar_cp') {
       const cp = R.normCP(input.cp);

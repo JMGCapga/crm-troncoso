@@ -12,6 +12,7 @@ const MAX_RESPUESTAS_POR_DIA = 40;   // tope por conversación (anti-spam / cost
 // productos: {clave: {descripcion, familia, precio, activo, tipo}} · preciosVol: {clave: {escalas}}
 function construirCatalogo(productos, preciosVol) {
   const out = [];
+  const sinPrecio = [];
   Object.keys(productos || {}).forEach(function (clave) {
     const p = productos[clave] || {};
     if (p.activo === false) return;
@@ -21,7 +22,10 @@ function construirCatalogo(productos, preciosVol) {
       .sort(function (a, b) { return a.desde - b.desde; });
     const precioFicha = Number(p.precio) || 0;
     const precio1 = escalas.length ? (escalas.find(function (e) { return e.desde <= 1; }) || escalas[0]).precio : precioFicha;
-    if (!(precio1 > 0)) return;   // sin precio en el CRM → el agente no lo cotiza
+    if (!(precio1 > 0)) {   // sin precio en el CRM → el agente no lo cotiza, pero sabe que sí lo manejamos
+      sinPrecio.push({ clave: clave, desc: String(p.descripcion || clave).trim(), familia: p.familia || '' });
+      return;
+    }
     out.push({
       clave: clave,
       desc: String(p.descripcion || clave).trim(),
@@ -32,6 +36,7 @@ function construirCatalogo(productos, preciosVol) {
     });
   });
   out.sort(function (a, b) { return a.desc.localeCompare(b.desc); });
+  out.sinPrecio = sinPrecio;
   return out;
 }
 
@@ -176,7 +181,7 @@ function promptSistema(cfg, catalogo) {
     '',
     'FOTOS Y AUDIOS: si mandan foto de una lista a mano o nota de voz, lee/entiende los materiales, relaciónalos con el catálogo (busca con buscar_producto si dudas) y confirma la lista con el cliente antes de cotizar. Si algo no se entiende o no está en catálogo, pregunta o escala.',
     '',
-    'ESCALAR (herramienta escalar_a_ivette) cuando: pidan descuento por volumen/camión completo/toneladas, material fuera de catálogo, muestren molestia, pidan una persona, factura con datos especiales, o algo que no sepas. Antes junta la lista completa y el CP. Luego dile que mostrador le da atención prioritaria a primera hora (o en cuanto abra) y no sigas negociando.',
+    'ESCALAR (herramienta escalar_a_ivette) cuando: pidan descuento por volumen/camión completo/toneladas, material fuera de catálogo, material que sí manejamos pero está SIN PRECIO (buscar_producto lo marca en sinPrecio: dile que sí lo manejamos y que mostrador le confirma el precio; motivo "Material sin precio: <nombre>"), muestren molestia, pidan una persona, factura con datos especiales, o algo que no sepas. Antes junta la lista completa y el CP. Luego dile que mostrador le da atención prioritaria a primera hora (o en cuanto abra) y no sigas negociando.',
     '',
     'FLUJO: entender qué necesita → CP → cotizar → presentar opciones → pedir nombre → generar_link_pago con el modo que elija → mandarle el link y decirle que en cuanto pague entra a ruta (o queda listo para recoger).',
     '',

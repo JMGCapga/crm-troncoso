@@ -149,3 +149,10 @@ test('telefonoParaEnviar quita el 1 de celulares de México', function () {
   assert.strictEqual(WA.telefonoParaEnviar('525585736084'), '525585736084');
   assert.strictEqual(WA.telefonoParaEnviar('15556473332'), '15556473332');
 });
+
+test('productos sin precio quedan en catalogo.sinPrecio y no se cotizan', function () {
+  const cat = A.construirCatalogo({ CEM: { descripcion: 'Cemento gris 50 kg', precio: 0 }, MAL: { descripcion: 'Malla 6-6-10-10', precio: 80 } }, {});
+  assert.strictEqual(cat.length, 1);
+  assert.deepStrictEqual(cat.sinPrecio.map(function (c) { return c.clave; }), ['CEM']);
+  assert.strictEqual(A.buscarEnCatalogo(cat.sinPrecio, 'cemento', 5).length, 1);
+});
