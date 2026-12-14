@@ -5,7 +5,7 @@
 ## Archivos
 - `firestore.rules` y `storage.rules` — las reglas. Solo entran las 8 cuentas del personal (`<nombre>@troncoso-crm.com`). Nómina, empleados y préstamos: solo Director y Gerencia.
 - `cuentas.py` — crea las cuentas con un PIN al azar (se imprime una sola vez, no se guarda).
-- `pruebas/` — 657 pruebas contra el emulador. Correr: `cd seguridad/pruebas && npm install && npm test` (necesita Java y `firebase-tools`).
+- `pruebas/` — 738 pruebas contra el emulador. Correr: `cd seguridad/pruebas && npm install && npm test` (necesita Java y `firebase-tools`; en Mac con Homebrew: `export JAVA_HOME=/opt/homebrew/opt/openjdk PATH=/opt/homebrew/opt/openjdk/bin:$PATH` antes de correrlas).
 - `firebase.json` — configuración del emulador.
 - `encuesta-troncoso.patch` — el cambio que hay que aplicar al repo `encuesta-troncoso` (`git apply`): la página usa `encuestas_respondidas/{folio}` y ya no lee la colección de evaluaciones.
 
@@ -21,6 +21,13 @@
 5. Publicar reglas: Firestore → Reglas (pegar `firestore.rules`) y Storage → Reglas (pegar `storage.rules`) → Publicar.
 6. Verificar: sin sesión y con sesión anónima las lecturas dan 403.
 7. Opcional, un día después: desactivar el proveedor *Anónimo* en Authentication y quitar `signInAnonymously` de la encuesta y del link de fondeos.
+
+## Registro de turnos (entrada y salida del personal)
+- Colección `registro_turnos`. Lo usan Ivette, Erika, Francisco, Agustín Lara y Carlos J. Escobar desde el botón verde del encabezado; Director y Gerencia lo revisan en la pestaña **🕐 Turnos** (filtros, Excel/CSV e impresión).
+- Las reglas lo hacen un registro de control: cada quien crea SU entrada y la cierra una sola vez; **nadie lo edita ni lo borra, ni Dirección**. La hora que cuenta es la del servidor de Google, no la del celular.
+- **Hay que publicar las reglas ANTES (o al mismo tiempo) que el CRM nuevo**: Firestore → Reglas → pegar `firestore.rules` → Publicar. Si el CRM sale antes, al entrar esas 5 personas verán el aviso "el registro de turnos aún no está activado".
+- Si alguien olvida cerrar, al otro día declara su hora de salida y queda marcado como "salida declarada". No hay forma de corregir un turno ya guardado: es a propósito.
+- Es independiente del "Inicio de turno" de Flota (colección `kilometraje`), que registra el vehículo (km y foto del odómetro).
 
 ## Regresar atrás
 Firebase Console → Firestore → Reglas → **Historial** → restaurar la versión anterior (igual en Storage). El CRM nuevo sigue funcionando con las reglas viejas.

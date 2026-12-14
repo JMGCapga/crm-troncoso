@@ -46,6 +46,11 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
 .hdr-mod{font-family:'Bebas Neue',sans-serif;font-size:16px;color:var(--naranja);letter-spacing:1px;flex:1;}
 .hdr-user{font-size:11px;color:#aaa;}
 .hdr-out{background:transparent;border:1px solid #444;color:#999;border-radius:6px;padding:5px 10px;font-size:10px;cursor:pointer;}
+.turno-chip{font-weight:700;font-size:11px;padding:6px 12px;}
+.turno-chip.turno-cerrado{background:#16A34A;border-color:#16A34A;color:#fff;}
+.turno-chip.turno-abierto{border-color:#16A34A;color:#4ADE80;}
+.turno-chip.turno-alerta{background:#DC2626;border-color:#DC2626;color:#fff;}
+@media(max-width:700px){.hdr{flex-wrap:wrap;row-gap:8px;padding:10px 12px;}}
 /* TABS */
 .tabs{background:var(--gris-oscuro);display:flex;gap:4px;padding:0 16px;overflow-x:auto;scrollbar-width:none;}
 .tabs::-webkit-scrollbar{display:none;}
@@ -271,8 +276,9 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
     <div class="hdr-mod">CRM</div>
     <div class="sync-badge"><div class="sync-dot" id="syncdot"></div><span id="syncstat">Conectando...</span></div>
     <div class="hdr-user" id="hdr-user"></div>
+    <button class="hdr-out turno-chip" id="turno-chip" onclick="turnoToqueChip()" style="display:none"></button>
     <button class="hdr-out" onclick="abrirCambiarPin()" title="Cambiar mi PIN" aria-label="Cambiar mi PIN">🔑</button>
-    <button class="hdr-out" onclick="logout()">Salir</button>
+    <button class="hdr-out" onclick="intentarSalir()">Salir</button>
   </div>
 
   <div class="tabs no-print">
@@ -288,6 +294,7 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
     <button class="tab" id="tab-cuentas-btn" onclick="switchTab('cuentas',this)">💰 Cuentas</button>
     <button class="tab" id="tab-inventario-btn" onclick="switchTab('inventario',this)" style="display:none">📦 Inventario</button>
     <button class="tab" id="tab-nomina-btn" onclick="switchTab('nomina',this)">👷 Nómina</button>
+    <button class="tab" id="tab-turnos-btn" onclick="switchTab('turnos',this)" style="display:none">🕐 Turnos</button>
     <button class="tab" id="tab-flota-btn" onclick="switchTab('flota',this)" style="display:none">🚛 Flota</button>
     <button class="tab" id="tab-dashboard-btn" onclick="switchTab('dashboard',this)" style="display:none">📊 Dashboard</button>
     <button class="tab" id="tab-fiscal-btn" onclick="switchTab('fiscal',this)" style="display:none">📄 Fiscal</button>
@@ -1720,6 +1727,24 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
     </div>
 
     <!-- ===== NÓMINA SEMANAL ===== -->
+    <div class="panel" id="panel-turnos">
+      <div class="card">
+        <div class="card-title">🕐 Registro de Turnos</div>
+        <div style="font-size:12px;color:var(--suave);margin-bottom:14px;">Entrada y salida de Ivette, Erika, Francisco, Agustín Lara y Carlos J. Escobar. Es un registro de <b>solo lectura</b>: una vez guardado, nadie puede editarlo ni borrarlo (ni Dirección). La hora es la del servidor, no la del celular.</div>
+        <div id="turnos-hoy"></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px;">
+          <div><label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:var(--suave);margin-bottom:3px;">Desde</label><input type="date" id="turnos-desde" style="padding:9px 10px;border:1.5px solid var(--borde);border-radius:8px;font-size:13px;"></div>
+          <div><label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:var(--suave);margin-bottom:3px;">Hasta</label><input type="date" id="turnos-hasta" style="padding:9px 10px;border:1.5px solid var(--borde);border-radius:8px;font-size:13px;"></div>
+          <div><label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:var(--suave);margin-bottom:3px;">Empleado</label><select id="turnos-empleado" onchange="turnosPintar()" style="padding:9px 10px;border:1.5px solid var(--borde);border-radius:8px;font-size:13px;"></select></div>
+          <button class="btn btn-naranja" onclick="turnosBuscar()" style="padding:10px 16px;">🔍 Buscar</button>
+          <button class="btn btn-gris" onclick="turnosExportarCSV()" style="padding:10px 16px;">⬇️ Excel (CSV)</button>
+          <button class="btn btn-gris" onclick="turnosImprimir()" style="padding:10px 16px;">🖨️ Imprimir</button>
+        </div>
+        <div id="turnos-resumen"></div>
+        <div id="turnos-lista"></div>
+      </div>
+    </div>
+
     <div class="panel" id="panel-nomina">
       <div class="card">
         <div class="card-title">👷 Nómina Semanal</div>
@@ -2732,6 +2757,9 @@ function entrarComo(id){
       'tab-nc-btn','tab-fondeos-btn','tab-compras-btn','tab-proveedores-btn','tab-cuentas-btn','tab-nomina-btn',
       'tab-flota-btn','tab-dashboard-btn','tab-inventario-btn'];
 
+    tabsGerencia.push('tab-turnos-btn');   // registro de turnos: solo Director y Gerencia
+    tabsDirector.push('tab-turnos-btn');
+
     var tabsVisibles = role === 'Operador' ? tabsOperador :
                        role === 'Mecanico' ? tabsMecanico :
                        role === 'Ventas'   ? tabsVentas :
@@ -2762,6 +2790,7 @@ function entrarComo(id){
     if(role === 'Operador') iniciarAvisoPedidosNuevos();   // aviso de pedidos nuevos para los choferes
     iniciarPedidosOnline();   // pedidos pagados en Shopify/Stripe: aviso en tiempo real (Ventas, Compras, Gerencia, Director)
     if(typeof iniciarBandejaWA === 'function') iniciarBandejaWA();   // Línea B (agente IA): Ventas, Gerencia, Director
+    if(typeof iniciarTurnoEmpleado === 'function') iniciarTurnoEmpleado();   // registro de entrada/salida (Ivette, Erika, Francisco, Agustín, Carlos)
     // Si es Compras, revisar cuentas por pagar próximas a vencer y alertar por WhatsApp
     if(role === 'Compras') {
       verificarAlertasCuentasPorPagar();
@@ -2781,6 +2810,7 @@ function entrarComo(id){
   }
 }
 function logout(){
+  if(typeof detenerTurnoEmpleado === 'function') detenerTurnoEmpleado();
   if(alertasEntregaTimer) { clearInterval(alertasEntregaTimer); alertasEntregaTimer = null; }
   detenerAvisoPedidosNuevos();
   detenerPedidosOnline();
@@ -4067,6 +4097,7 @@ function switchTab(tab, btn) {
   if(tab === 'compras') iniciarCompras();
   if(tab === 'cuentas') iniciarCuentas();
   if(tab === 'nomina') iniciarNomina();
+  if(tab === 'turnos') iniciarTurnos();
   if(tab === 'flota') iniciarFlota();
   if(tab === 'pedidos') iniciarPedidos();
   if(tab === 'dashboard') cargarDashboard();
@@ -17076,6 +17107,480 @@ function waEnviar(id) {
     showToast('✅ Enviado · el agente quedó en pausa en esta conversación');
   }).catch(function(e){ alert('⚠️ ' + (e.message || 'No se pudo enviar')); })
     .finally(function(){ var b = document.getElementById('wa-enviar'); if(b) { b.disabled = false; b.textContent = 'Enviar'; } });
+}
+</script>
+<script>
+// ════ REGISTRO DE TURNOS — entrada y salida del personal ════
+// Quién: Ivette, Erika, Francisco, Agustín Lara y Carlos J. Escobar (ids internos de TURNO_EMPLEADOS).
+// Dónde se guarda: colección registro_turnos. Las reglas (seguridad/firestore.rules) hacen que un turno
+// se cree una vez, se cierre una vez y NUNCA se edite ni se borre, ni siquiera por Dirección.
+// La hora que cuenta es la del servidor de Google (inicioServidor / finServidor); inicioMs / finMs es la del
+// celular y solo sirve de referencia. Si alguien olvidó cerrar, declara su hora de salida y queda marcado.
+// Es independiente del "Inicio de turno" de Flota (colección kilometraje), que es del vehículo.
+var TURNO_EMPLEADOS = ['1111', '2222', '3333', '4444', '5555'];
+var turnoActual = null;           // turno abierto de quien está en sesión (null = no tiene uno abierto)
+var turnoEstadoCargado = false;   // ya se revisó en Firestore si tiene turno abierto
+var turnoErrorCarga = false;      // la revisión falló (sin internet o reglas sin publicar)
+var turnoEnCurso = false;         // hay un guardado esperando respuesta del servidor
+var turnoReloj = null;
+var turnosVista = [];             // registros que muestra la pantalla de Dirección
+
+function esEmpleadoDeTurno() {
+  return !!(currentUser && currentPin && currentUser.email && TURNO_EMPLEADOS.indexOf(currentPin) !== -1);
+}
+function turnoPuedeVerRegistro() { return currentPin === '9900' || currentPin === '5678'; }
+
+function turnoMs(v) {
+  if(v === null || v === undefined) return null;
+  if(typeof v === 'number') return v;
+  if(typeof v.toMillis === 'function') return v.toMillis();
+  if(typeof v.seconds === 'number') return v.seconds * 1000 + Math.floor((v.nanoseconds || 0) / 1000000);
+  return null;
+}
+function turnoInicioMs(t) { return turnoMs(t.inicioServidor) || t.inicioMs || null; }
+function turnoDosDigitos(n) { return (n < 10 ? '0' : '') + n; }
+function turnoHora(ms) {
+  if(!ms) return '—';
+  var d = new Date(ms);
+  return turnoDosDigitos(d.getHours()) + ':' + turnoDosDigitos(d.getMinutes());
+}
+function turnoFechaISO(ms) {
+  var d = new Date(ms);
+  return d.getFullYear() + '-' + turnoDosDigitos(d.getMonth() + 1) + '-' + turnoDosDigitos(d.getDate());
+}
+function turnoFecha(iso) {
+  var p = String(iso || '').split('-');
+  return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : String(iso || '');
+}
+function turnoMinutos(ms) { return Math.max(0, Math.round((ms || 0) / 60000)); }
+function turnoDuracion(ms) {
+  var m = turnoMinutos(ms), h = Math.floor(m / 60);
+  m = m % 60;
+  return h > 0 ? h + ' h ' + turnoDosDigitos(m) + ' min' : m + ' min';
+}
+
+function turnoCerrarModal() { var m = document.getElementById('modal-turno'); if(m) m.remove(); }
+function turnoModal(html) {
+  turnoCerrarModal();
+  var m = document.createElement('div');
+  m.id = 'modal-turno';
+  m.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.75);display:flex;align-items:center;justify-content:center;padding:16px;';
+  m.innerHTML = '<div style="background:#fff;border-radius:14px;padding:22px;max-width:420px;width:100%;max-height:92vh;overflow-y:auto;">' + html + '</div>';
+  document.body.appendChild(m);
+}
+function turnoMostrarError(e, accion) {
+  console.log('Error de turno (' + accion + '):', e);
+  if(e && e.code === 'permission-denied') showToast('⚠️ No se pudo ' + accion + ': el registro de turnos aún no está activado en Firebase. Avisa al Director.');
+  else showToast('⚠️ No se pudo ' + accion + '. Revisa tu internet e intenta de nuevo.');
+}
+
+// ── Botón del encabezado ──
+function turnoPintarChip() {
+  var b = document.getElementById('turno-chip');
+  if(!b) return;
+  if(!esEmpleadoDeTurno()) { b.style.display = 'none'; return; }
+  b.style.display = '';
+  b.disabled = false;
+  if(turnoErrorCarga) { b.className = 'hdr-out turno-chip turno-alerta'; b.textContent = '⚠️ Turno: reintentar'; b.title = 'No se pudo revisar tu turno'; return; }
+  if(!turnoEstadoCargado) { b.className = 'hdr-out turno-chip'; b.textContent = '🕐 Turno…'; b.title = ''; return; }
+  if(turnoEnCurso) { b.className = 'hdr-out turno-chip'; b.textContent = '⏳ Guardando…'; b.disabled = true; return; }
+  if(!turnoActual) { b.className = 'hdr-out turno-chip turno-cerrado'; b.textContent = '▶ Iniciar turno'; b.title = 'Registrar mi entrada'; return; }
+  if(turnoActual.fecha !== fechaISOLocal()) { b.className = 'hdr-out turno-chip turno-alerta'; b.textContent = '⚠️ Turno sin cerrar'; b.title = 'Quedó abierto el ' + turnoFecha(turnoActual.fecha); return; }
+  b.className = 'hdr-out turno-chip turno-abierto';
+  b.textContent = '🟢 En turno ' + turnoHora(turnoInicioMs(turnoActual));
+  b.title = 'Toca para cerrar mi turno';
+}
+
+function turnoBuscarAbierto() {
+  return db.collection('registro_turnos').where('email', '==', currentUser.email).where('estado', '==', 'abierto').get().then(function(snap) {
+    var lista = [];
+    snap.forEach(function(d) { var x = d.data(); x._docId = d.id; lista.push(x); });
+    lista.sort(function(a, b) { return (turnoInicioMs(b) || 0) - (turnoInicioMs(a) || 0); });
+    return lista[0] || null;
+  });
+}
+
+// Al entrar al CRM: revisa si la persona ya tiene turno abierto y, si no, le ofrece iniciarlo.
+function iniciarTurnoEmpleado() {
+  if(turnoReloj) { clearInterval(turnoReloj); turnoReloj = null; }
+  turnoActual = null; turnoEstadoCargado = false; turnoErrorCarga = false; turnoEnCurso = false;
+  turnoPintarChip();
+  if(!esEmpleadoDeTurno() || !db) return;
+  var quien = currentPin;
+  turnoBuscarAbierto().then(function(t) {
+    if(currentPin !== quien) return;   // cambió de sesión mientras cargaba
+    turnoActual = t; turnoEstadoCargado = true; turnoErrorCarga = false;
+    turnoPintarChip();
+    turnoReloj = setInterval(turnoPintarChip, 60000);   // al cambiar el día, un turno abierto pasa a "sin cerrar"
+    if(t && t.fecha !== fechaISOLocal()) turnoPedirSalidaOlvidada();
+    else if(!t) turnoOfrecerInicio();
+  }).catch(function(e) {
+    if(currentPin !== quien) return;
+    turnoErrorCarga = true; turnoPintarChip();
+    turnoMostrarError(e, 'revisar tu turno');
+  });
+}
+function detenerTurnoEmpleado() {
+  if(turnoReloj) { clearInterval(turnoReloj); turnoReloj = null; }
+  turnoActual = null; turnoEstadoCargado = false; turnoErrorCarga = false; turnoEnCurso = false;
+  turnoCerrarModal();
+  var b = document.getElementById('turno-chip');
+  if(b) b.style.display = 'none';
+}
+
+function turnoToqueChip() {
+  if(turnoEnCurso) return;
+  if(turnoErrorCarga) { iniciarTurnoEmpleado(); return; }
+  if(!turnoEstadoCargado) { showToast('⏳ Revisando tu turno…'); return; }
+  if(!turnoActual) { turnoOfrecerInicio(); return; }
+  if(turnoActual.fecha !== fechaISOLocal()) { turnoPedirSalidaOlvidada(); return; }
+  turnoConfirmarCierre();
+}
+
+// ── Entrada ──
+function turnoOfrecerInicio() {
+  if(!esEmpleadoDeTurno() || turnoActual || turnoEnCurso || !turnoEstadoCargado) return;
+  var ahora = new Date();
+  turnoModal(
+    '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:24px;letter-spacing:1px;color:#16A34A;">🕐 INICIAR TURNO</div>' +
+    '<div style="font-size:14px;margin:6px 0 4px;">Hola <b>' + escHtmlCot(currentUser.name) + '</b>.</div>' +
+    '<div style="font-size:13px;color:#6B6560;margin-bottom:14px;">' + escHtmlCot(ahora.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })) + ' · <b>' + turnoHora(ahora.getTime()) + '</b><br>Se registra tu entrada con la hora del servidor. No se puede borrar ni corregir después.</div>' +
+    '<div style="display:flex;gap:8px;">' +
+      '<button type="button" class="btn btn-gris" style="flex:1;" onclick="turnoCerrarModal()">Ahora no</button>' +
+      '<button type="button" class="btn btn-naranja" style="flex:2;background:#16A34A;" onclick="turnoIniciar()">▶ Iniciar turno</button>' +
+    '</div>');
+}
+function turnoIniciar() {
+  turnoCerrarModal();
+  if(turnoEnCurso || turnoActual || !esEmpleadoDeTurno() || !db) return;
+  var quien = currentPin;
+  var ahora = Date.now();
+  var datos = {
+    empleadoId: currentPin, empleado: currentUser.name, rol: currentUser.role, email: currentUser.email,
+    fecha: fechaISOLocal(), inicioMs: ahora, inicioServidor: firebase.firestore.FieldValue.serverTimestamp(),
+    estado: 'abierto', finMs: null, finServidor: null, cierreDeclarado: false, nota: ''
+  };
+  var ref = db.collection('registro_turnos').doc();
+  turnoEnCurso = true; turnoPintarChip();
+  // Sin internet el guardado queda en espera: se avisa para que no lo repitan (se duplicaría la entrada)
+  var aviso = setTimeout(function() { showToast('⏳ Sin señal: tu entrada se guardará sola cuando regrese el internet. No vuelvas a tocar el botón.'); }, 8000);
+  ref.set(datos).then(function() {
+    clearTimeout(aviso);
+    if(currentPin !== quien) return;
+    turnoEnCurso = false;
+    turnoActual = { _docId: ref.id, email: datos.email, fecha: datos.fecha, inicioMs: ahora, estado: 'abierto' };
+    turnoPintarChip();
+    showToast('✅ Turno iniciado · ' + turnoHora(ahora));
+  }).catch(function(e) {
+    clearTimeout(aviso);
+    if(currentPin !== quien) return;
+    turnoEnCurso = false; turnoPintarChip();
+    turnoMostrarError(e, 'iniciar tu turno');
+  });
+}
+
+// ── Salida ──
+function turnoConfirmarCierre() {
+  if(!turnoActual) return;
+  var inicio = turnoInicioMs(turnoActual);
+  turnoModal(
+    '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:24px;letter-spacing:1px;color:#DC2626;">🕐 CERRAR TURNO</div>' +
+    '<div style="font-size:13px;color:#6B6560;margin:6px 0 14px;">Entraste a las <b>' + turnoHora(inicio) + '</b> · llevas <b>' + turnoDuracion(Date.now() - inicio) + '</b>.<br>Se registra tu salida con la hora del servidor. No se puede borrar ni corregir después.</div>' +
+    '<div style="display:flex;gap:8px;">' +
+      '<button type="button" class="btn btn-gris" style="flex:1;" onclick="turnoCerrarModal()">Seguir en turno</button>' +
+      '<button type="button" class="btn btn-naranja" style="flex:2;background:#DC2626;" onclick="turnoCerrar(false)">⏹ Cerrar turno</button>' +
+    '</div>');
+}
+function turnoCerrar(salir) {
+  turnoCerrarModal();
+  if(turnoEnCurso || !turnoActual || !db) return;
+  if(turnoActual.fecha !== fechaISOLocal()) { turnoPedirSalidaOlvidada(); return; }
+  var quien = currentPin;
+  var t = turnoActual;
+  var fin = Date.now();
+  turnoEnCurso = true; turnoPintarChip();
+  var aviso = setTimeout(function() { showToast('⏳ Sin señal: tu salida se guardará sola cuando regrese el internet. No vuelvas a tocar el botón.'); }, 8000);
+  db.collection('registro_turnos').doc(t._docId).update({
+    estado: 'cerrado', finMs: fin, finServidor: firebase.firestore.FieldValue.serverTimestamp(), cierreDeclarado: false
+  }).then(function() {
+    clearTimeout(aviso);
+    if(currentPin !== quien) return;
+    turnoEnCurso = false; turnoActual = null; turnoPintarChip();
+    showToast('✅ Turno cerrado · ' + turnoDuracion(fin - turnoInicioMs(t)));
+    if(salir) logout();
+  }).catch(function(e) {
+    clearTimeout(aviso);
+    if(currentPin !== quien) return;
+    turnoEnCurso = false; turnoPintarChip();
+    turnoMostrarError(e, 'cerrar tu turno');
+  });
+}
+
+// Se les olvidó cerrar: declaran a qué hora salieron. Queda marcado como "salida declarada" y Dirección lo ve.
+function turnoPedirSalidaOlvidada() {
+  var t = turnoActual;
+  if(!t) return;
+  var estilo = 'width:100%;border:1.5px solid #D8D0C8;border-radius:8px;padding:10px 11px;font-size:14px;margin-bottom:10px;';
+  turnoModal(
+    '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:24px;letter-spacing:1px;color:#DC2626;">⚠️ TURNO SIN CERRAR</div>' +
+    '<div style="font-size:13px;color:#6B6560;margin:6px 0 12px;">Tu turno del <b>' + turnoFecha(t.fecha) + '</b> (entrada ' + turnoHora(turnoInicioMs(t)) + ') quedó abierto.<br>Pon la hora a la que realmente saliste. Queda marcado como <b>salida declarada</b> y lo ve Dirección.</div>' +
+    '<label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:#6B6560;margin-bottom:4px;">Hora de salida <span style="color:#DC2626;">*</span></label>' +
+    '<input type="time" id="turno-hora-salida" style="' + estilo + '">' +
+    '<label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:#6B6560;margin-bottom:4px;">¿Qué pasó? (opcional)</label>' +
+    '<input type="text" id="turno-nota" maxlength="140" placeholder="Ej.: olvidé cerrar al salir" style="' + estilo + '">' +
+    '<div style="display:flex;gap:8px;">' +
+      '<button type="button" class="btn btn-gris" style="flex:1;" onclick="turnoCerrarModal()">Después</button>' +
+      '<button type="button" class="btn btn-naranja" style="flex:2;" onclick="turnoGuardarSalidaOlvidada()">Guardar salida</button>' +
+    '</div>');
+}
+function turnoGuardarSalidaOlvidada() {
+  var t = turnoActual;
+  if(!t || turnoEnCurso || !db) return;
+  var campoHora = document.getElementById('turno-hora-salida');
+  var campoNota = document.getElementById('turno-nota');
+  var hora = campoHora ? campoHora.value : '';
+  var nota = campoNota ? campoNota.value.trim().slice(0, 140) : '';
+  if(!/^\d{2}:\d{2}$/.test(hora)) { showToast('⚠️ Pon la hora a la que saliste'); return; }
+  var finMs = new Date(t.fecha + 'T' + hora + ':00').getTime();
+  if(isNaN(finMs) || finMs <= turnoInicioMs(t)) { showToast('⚠️ La salida tiene que ser después de tu entrada (' + turnoHora(turnoInicioMs(t)) + ')'); return; }
+  if(finMs > Date.now()) { showToast('⚠️ La hora de salida no puede ser futura'); return; }
+  var quien = currentPin;
+  turnoCerrarModal();
+  turnoEnCurso = true; turnoPintarChip();
+  db.collection('registro_turnos').doc(t._docId).update({
+    estado: 'cerrado', finMs: finMs, finServidor: firebase.firestore.FieldValue.serverTimestamp(),
+    cierreDeclarado: true, nota: nota || 'Salida declarada: no cerró su turno'
+  }).then(function() {
+    if(currentPin !== quien) return;
+    turnoEnCurso = false; turnoActual = null; turnoPintarChip();
+    showToast('✅ Salida registrada · ' + turnoHora(finMs));
+    setTimeout(turnoOfrecerInicio, 500);
+  }).catch(function(e) {
+    if(currentPin !== quien) return;
+    turnoEnCurso = false; turnoPintarChip();
+    turnoMostrarError(e, 'guardar tu salida');
+  });
+}
+
+// Botón "Salir": si todavía tienen el turno abierto, se los recuerda
+function intentarSalir() {
+  if(esEmpleadoDeTurno() && turnoActual && !turnoEnCurso && turnoActual.fecha === fechaISOLocal()) {
+    turnoModal(
+      '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:24px;letter-spacing:1px;color:#DC2626;">🕐 TU TURNO SIGUE ABIERTO</div>' +
+      '<div style="font-size:13px;color:#6B6560;margin:6px 0 14px;">Entraste a las <b>' + turnoHora(turnoInicioMs(turnoActual)) + '</b>. ¿Cierras tu turno antes de salir?</div>' +
+      '<div style="display:flex;flex-direction:column;gap:8px;">' +
+        '<button type="button" class="btn btn-naranja" style="background:#DC2626;" onclick="turnoCerrar(true)">⏹ Cerrar turno y salir</button>' +
+        '<button type="button" class="btn btn-gris" onclick="turnoCerrarModal();logout();">Salir sin cerrar el turno</button>' +
+        '<button type="button" class="btn btn-gris" onclick="turnoCerrarModal()">Cancelar</button>' +
+      '</div>');
+    return;
+  }
+  logout();
+}
+
+// ════ Pantalla de Dirección y Gerencia: pestaña "🕐 Turnos" ════
+function iniciarTurnos() {
+  if(!turnoPuedeVerRegistro()) return;
+  var desde = document.getElementById('turnos-desde'), hasta = document.getElementById('turnos-hasta'), sel = document.getElementById('turnos-empleado');
+  if(!desde || !hasta || !sel) return;
+  var hoy = fechaISOLocal();
+  if(!hasta.value) hasta.value = hoy;
+  if(!desde.value) desde.value = hoy.slice(0, 8) + '01';   // por defecto, lo que va del mes
+  if(!sel.options.length) {
+    var op = '<option value="">Todos</option>';
+    TURNO_EMPLEADOS.forEach(function(id) { op += '<option value="' + escHtmlCot(USERS[id].email) + '">' + escHtmlCot(USERS[id].name) + '</option>'; });
+    sel.innerHTML = op;
+  }
+  turnosBuscar();
+}
+
+function turnoNormalizar(id, x) {
+  var inicioSrv = turnoMs(x.inicioServidor), finSrv = turnoMs(x.finServidor);
+  var declarado = x.cierreDeclarado === true;
+  var abierto = x.estado !== 'cerrado';
+  var u = null;
+  Object.keys(USERS).forEach(function(k) { if(USERS[k].email === x.email) u = USERS[k]; });
+  return {
+    id: id, email: x.email || '',
+    nombre: u ? u.name : (x.empleado || x.email || '?'), rol: u ? u.role : (x.rol || ''),
+    fecha: x.fecha || '', inicio: inicioSrv || x.inicioMs || null,
+    fin: abierto ? null : (declarado ? x.finMs : (finSrv || x.finMs)),
+    abierto: abierto, declarado: declarado, registradoEn: declarado ? finSrv : null,
+    nota: x.nota || '',
+    desfase: (inicioSrv && x.inicioMs) ? Math.round(Math.abs(inicioSrv - x.inicioMs) / 60000) : 0   // minutos de diferencia entre el celular y el servidor
+  };
+}
+
+function turnosBuscar() {
+  if(!turnoPuedeVerRegistro() || !db) return;
+  var d = document.getElementById('turnos-desde').value, h = document.getElementById('turnos-hasta').value;
+  if(!d || !h || d > h) { showToast('⚠️ Revisa las fechas: "Desde" no puede ser después de "Hasta"'); return; }
+  document.getElementById('turnos-lista').innerHTML = '<div style="padding:16px;color:var(--suave);font-size:13px;">Cargando…</div>';
+  Promise.all([
+    db.collection('registro_turnos').where('fecha', '>=', d).where('fecha', '<=', h).get(),
+    db.collection('registro_turnos').where('estado', '==', 'abierto').get()   // los abiertos salen siempre, aunque sean de otra fecha
+  ]).then(function(res) {
+    var vistos = {}, filas = [];
+    res.forEach(function(snap) {
+      snap.forEach(function(doc) {
+        if(vistos[doc.id]) return;
+        vistos[doc.id] = true;
+        filas.push(turnoNormalizar(doc.id, doc.data()));
+      });
+    });
+    filas.sort(function(a, b) { return a.fecha !== b.fecha ? b.fecha.localeCompare(a.fecha) : (b.inicio || 0) - (a.inicio || 0); });
+    turnosVista = filas;
+    turnosPintar();
+  }).catch(function(e) {
+    console.log('Error cargando turnos:', e);
+    document.getElementById('turnos-lista').innerHTML = '<div style="padding:16px;color:#DC2626;font-size:13px;">⚠️ No se pudo cargar el registro' + (e && e.code === 'permission-denied' ? ': faltan publicar las reglas nuevas de Firestore.' : '. Revisa tu internet.') + '</div>';
+  });
+}
+
+function turnosFiltradas() {
+  var sel = document.getElementById('turnos-empleado');
+  var emp = sel ? sel.value : '';
+  return turnosVista.filter(function(f) { return !emp || f.email === emp; });
+}
+function turnoEstado(f, hoy) {
+  if(f.abierto) return f.fecha < hoy ? 'Sin cerrar' : 'En turno';
+  return f.declarado ? 'Salida declarada' : 'Cerrado';
+}
+function turnoObs(f) {
+  var o = [];
+  if(f.declarado && f.registradoEn) o.push('registrada el ' + turnoFecha(turnoFechaISO(f.registradoEn)) + ' a las ' + turnoHora(f.registradoEn));
+  if(f.nota) o.push(f.nota);
+  if(f.desfase > 5) o.push('el reloj del celular difería ' + f.desfase + ' min del servidor');
+  return o.join(' · ');
+}
+function turnoMinutosDe(f) { return (!f.abierto && f.inicio && f.fin) ? turnoMinutos(f.fin - f.inicio) : 0; }
+function turnosResumen(filas) {
+  var por = {};
+  filas.forEach(function(f) {
+    var r = por[f.email] || (por[f.email] = { nombre: f.nombre, rol: f.rol, turnos: 0, min: 0, abiertos: 0, declarados: 0 });
+    r.turnos++;
+    r.min += turnoMinutosDe(f);
+    if(f.abierto) r.abiertos++;
+    if(f.declarado) r.declarados++;
+  });
+  return por;
+}
+
+function turnosPintar() {
+  var hoy = fechaISOLocal();
+  var d = document.getElementById('turnos-desde').value, h = document.getElementById('turnos-hasta').value;
+  var filas = turnosFiltradas();
+
+  // Quién está hoy (usa todos los registros cargados, sin el filtro de empleado)
+  var elHoy = document.getElementById('turnos-hoy');
+  if(d <= hoy && h >= hoy) {
+    var tarjetas = '';
+    TURNO_EMPLEADOS.forEach(function(id) {
+      var u = USERS[id];
+      var suyos = turnosVista.filter(function(f) { return f.email === u.email; });
+      var abierto = suyos.filter(function(f) { return f.abierto; })[0];
+      var deHoy = suyos.filter(function(f) { return f.fecha === hoy && !f.abierto; })[0];
+      var txt, color;
+      if(abierto && abierto.fecha < hoy) { txt = '🔴 Turno sin cerrar del ' + turnoFecha(abierto.fecha); color = '#DC2626'; }
+      else if(abierto) { txt = '🟢 En turno desde ' + turnoHora(abierto.inicio); color = '#16A34A'; }
+      else if(deHoy) { txt = '✅ ' + turnoHora(deHoy.inicio) + ' – ' + turnoHora(deHoy.fin); color = '#6B6560'; }
+      else { txt = '⚪ Sin entrada hoy'; color = '#9CA3AF'; }
+      tarjetas += '<div style="background:#F5F2EE;border-radius:10px;padding:10px 12px;min-width:150px;flex:1;">' +
+        '<div style="font-size:12px;font-weight:700;">' + escHtmlCot(u.name) + '</div>' +
+        '<div style="font-size:12px;font-weight:700;color:' + color + ';margin-top:2px;">' + txt + '</div></div>';
+    });
+    elHoy.innerHTML = '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--suave);margin-bottom:6px;">Hoy · ' + turnoFecha(hoy) + '</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">' + tarjetas + '</div>';
+  } else {
+    elHoy.innerHTML = '';
+  }
+
+  // Resumen por empleado del rango
+  var res = turnosResumen(filas), resHtml = '';
+  Object.keys(res).forEach(function(k) {
+    var r = res[k];
+    resHtml += '<div style="background:#FFF8F5;border:1px solid #FFD8C0;border-radius:10px;padding:10px 12px;min-width:150px;flex:1;">' +
+      '<div style="font-size:12px;font-weight:700;">' + escHtmlCot(r.nombre) + ' <span style="font-weight:400;color:var(--suave);">· ' + escHtmlCot(r.rol) + '</span></div>' +
+      '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:22px;letter-spacing:0.5px;">' + turnoDuracion(r.min * 60000) + '</div>' +
+      '<div style="font-size:11px;color:var(--suave);">' + r.turnos + ' turno' + (r.turnos === 1 ? '' : 's') +
+        (r.abiertos ? ' · <span style="color:#DC2626;font-weight:700;">' + r.abiertos + ' abierto' + (r.abiertos === 1 ? '' : 's') + '</span>' : '') +
+        (r.declarados ? ' · <span style="color:#B45309;font-weight:700;">' + r.declarados + ' salida' + (r.declarados === 1 ? '' : 's') + ' declarada' + (r.declarados === 1 ? '' : 's') + '</span>' : '') + '</div></div>';
+  });
+  document.getElementById('turnos-resumen').innerHTML = resHtml ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">' + resHtml + '</div>' : '';
+
+  // Tabla
+  var lista = document.getElementById('turnos-lista');
+  if(!filas.length) { lista.innerHTML = '<div style="padding:16px;color:var(--suave);font-size:13px;">No hay turnos registrados en estas fechas.</div>'; return; }
+  var th = 'text-align:left;padding:8px 10px;font-size:10px;text-transform:uppercase;color:var(--suave);border-bottom:2px solid var(--borde);';
+  var html = '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr>' +
+    '<th style="' + th + '">Fecha</th><th style="' + th + '">Empleado</th><th style="' + th + '">Entrada</th><th style="' + th + '">Salida</th><th style="' + th + '">Horas</th><th style="' + th + '">Estado</th><th style="' + th + '">Observaciones</th></tr></thead><tbody>';
+  filas.forEach(function(f) {
+    var est = turnoEstado(f, hoy);
+    var bg = est === 'Sin cerrar' ? '#FEE2E2' : (est === 'En turno' ? '#DCFCE7' : (est === 'Salida declarada' ? '#FEF3C7' : ''));
+    var td = 'padding:8px 10px;border-bottom:1px solid #F0EDE8;';
+    html += '<tr style="' + (bg ? 'background:' + bg + ';' : '') + '">' +
+      '<td style="' + td + 'white-space:nowrap;">' + turnoFecha(f.fecha) + '</td>' +
+      '<td style="' + td + 'font-weight:700;">' + escHtmlCot(f.nombre) + '</td>' +
+      '<td style="' + td + '">' + turnoHora(f.inicio) + '</td>' +
+      '<td style="' + td + '">' + (f.abierto ? '—' : turnoHora(f.fin)) + '</td>' +
+      '<td style="' + td + 'white-space:nowrap;">' + (f.abierto ? '—' : turnoDuracion(turnoMinutosDe(f) * 60000)) + '</td>' +
+      '<td style="' + td + 'font-weight:700;white-space:nowrap;">' + escHtmlCot(est) + '</td>' +
+      '<td style="' + td + 'font-size:11px;color:var(--suave);">' + escHtmlCot(turnoObs(f)) + '</td></tr>';
+  });
+  lista.innerHTML = html + '</tbody></table></div>';
+}
+
+function turnosCelda(v) { return '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"'; }
+function turnosExportarCSV() {
+  var filas = turnosFiltradas();
+  if(!filas.length) { showToast('⚠️ No hay turnos que exportar'); return; }
+  var hoy = fechaISOLocal();
+  var d = document.getElementById('turnos-desde').value, h = document.getElementById('turnos-hasta').value;
+  var out = [['Fecha', 'Empleado', 'Puesto', 'Entrada', 'Salida', 'Horas', 'Estado', 'Observaciones'].map(turnosCelda).join(',')];
+  filas.forEach(function(f) {
+    var horas = turnoMinutosDe(f) ? (turnoMinutosDe(f) / 60).toFixed(2) : '';
+    out.push([turnoFecha(f.fecha), f.nombre, f.rol, turnoHora(f.inicio), f.abierto ? '' : turnoHora(f.fin), horas, turnoEstado(f, hoy), turnoObs(f)].map(turnosCelda).join(','));
+  });
+  var blob = new Blob(['﻿' + out.join('\r\n')], { type: 'text/csv;charset=utf-8;' });   // ﻿: que Excel respete los acentos
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = 'registro_turnos_' + d + '_a_' + h + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+}
+
+function turnosImprimir() {
+  var filas = turnosFiltradas();
+  if(!filas.length) { showToast('⚠️ No hay turnos que imprimir'); return; }
+  var hoy = fechaISOLocal();
+  var d = document.getElementById('turnos-desde').value, h = document.getElementById('turnos-hasta').value;
+  var res = turnosResumen(filas);
+  var w = window.open('', '_blank', 'width=900,height=750');
+  if(!w) { showToast('⚠️ El navegador bloqueó la ventana de impresión'); return; }
+  var html = '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Registro de turnos</title><style>' +
+    'body{font-family:Arial,sans-serif;margin:0;padding:18px;font-size:12px;color:#111;}h1{font-size:18px;margin:0 0 2px;}.sub{color:#555;margin-bottom:12px;}' +
+    'table{width:100%;border-collapse:collapse;margin-bottom:14px;}th{text-align:left;font-size:10px;text-transform:uppercase;border-bottom:2px solid #333;padding:5px 6px;}td{padding:5px 6px;border-bottom:1px solid #DDD;}' +
+    '.res td{border:1px solid #CCC;}.pie{margin-top:16px;font-size:10px;color:#666;border-top:1px dashed #BBB;padding-top:8px;}@media print{body{padding:6px;}}' +
+    '</style></head><body>' +
+    '<h1>Registro de turnos · Materiales Troncoso</h1>' +
+    '<div class="sub">Del ' + turnoFecha(d) + ' al ' + turnoFecha(h) + '</div>' +
+    '<table class="res"><thead><tr><th>Empleado</th><th>Puesto</th><th>Turnos</th><th>Horas trabajadas</th><th>Abiertos</th><th>Salidas declaradas</th></tr></thead><tbody>';
+  Object.keys(res).forEach(function(k) {
+    var r = res[k];
+    html += '<tr><td>' + escHtmlCot(r.nombre) + '</td><td>' + escHtmlCot(r.rol) + '</td><td>' + r.turnos + '</td><td>' + turnoDuracion(r.min * 60000) + '</td><td>' + r.abiertos + '</td><td>' + r.declarados + '</td></tr>';
+  });
+  html += '</tbody></table><table><thead><tr><th>Fecha</th><th>Empleado</th><th>Entrada</th><th>Salida</th><th>Horas</th><th>Estado</th><th>Observaciones</th></tr></thead><tbody>';
+  filas.forEach(function(f) {
+    html += '<tr><td>' + turnoFecha(f.fecha) + '</td><td>' + escHtmlCot(f.nombre) + '</td><td>' + turnoHora(f.inicio) + '</td><td>' + (f.abierto ? '—' : turnoHora(f.fin)) + '</td><td>' +
+      (f.abierto ? '—' : turnoDuracion(turnoMinutosDe(f) * 60000)) + '</td><td>' + escHtmlCot(turnoEstado(f, hoy)) + '</td><td>' + escHtmlCot(turnoObs(f)) + '</td></tr>';
+  });
+  html += '</tbody></table><div class="pie">Las horas son las del servidor del sistema, no las del celular de cada persona. Los registros no se pueden editar ni borrar. Impreso el ' +
+    turnoFecha(hoy) + ' a las ' + turnoHora(Date.now()) + ' por ' + escHtmlCot(currentUser ? currentUser.name : '') + '.</div>' +
+    '<script>window.onload=function(){window.print();}<\/script></body></html>';
+  w.document.write(html);
+  w.document.close();
 }
 </script>
 </body>

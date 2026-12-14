@@ -3,7 +3,7 @@
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { setLogLevel, doc, getDoc, getDocs, setDoc, updateDoc, addDoc, collection, deleteDoc, writeBatch } from 'firebase/firestore';
+import { setLogLevel, doc, getDoc, getDocs, setDoc, updateDoc, addDoc, collection, deleteDoc, writeBatch, query, where, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { ref, uploadString, getBytes } from 'firebase/storage';
 
 const DOM = '@troncoso-crm.com';
@@ -56,6 +56,8 @@ await env.withSecurityRulesDisabled(async (ctx) => {
 // ── 1. Quienes NO deben entrar: nada de nada ──
 console.log('\n1) Intrusos (sin sesión, anónimo, correo ajeno, sin correo)');
 const intrusos = { sinSesion: ctxSinSesion(), anonimo: ctxAnon(), correoAjeno: ctxIntruso(), dominioParecido: ctxIntrusoCasi(), sinCorreo: ctxSinEmail() };
+// Cada intruso pide su Firestore una sola vez (las secciones 1 y 7 lo reusan; pedirlo dos veces rompe el SDK)
+for (const k of Object.keys(intrusos)) { const c = intrusos[k]; const f = c.firestore(); c.firestore = () => f; }
 const sensibles = ['clientes', 'pedidos', 'nomina_semanas', 'empleados', 'prestamos', 'razones_sociales', 'salidas', 'cuentas_cobrar', 'cotizaciones', 'permisos_roles', 'config_contactos', 'productos', 'tickets', 'alertas'];
 for (const [quien, ctx] of Object.entries(intrusos)) {
   const d = ctx.firestore();
@@ -214,6 +216,62 @@ console.log('\n7) Pedidos en línea, pago de cotizaciones, bitácora y config de
     await falla(q + ' lee pedidos en línea', getDocs(collection(d, 'pedidos_online')));
     await falla(q + ' lee config de integraciones', getDoc(doc(d, 'config_integraciones', 'general')));
     await falla(q + ' marca visto un pedido en línea', updateDoc(doc(d, 'pedidos_online', 'shopify_1'), { vistoPor: 'x' }));
+  }
+}
+
+// ── 8. Registro de turnos (entrada y salida del personal) ──
+console.log('\n8) Registro de turnos: se crea una vez, se cierra una vez, no se edita ni se borra');
+{
+  const iv = ctxStaff('ivette').firestore();
+  const er = ctxStaff('erika').firestore();
+  const jm = ctxStaff('josemanuel').firestore();
+  const vi = ctxStaff('viridiana').firestore();
+  const entrada = (n) => ({ empleadoId: '1111', empleado: 'Ivette', rol: 'Ventas', email: n + DOM, fecha: '2026-12-13', inicioMs: Date.now(), inicioServidor: serverTimestamp(), estado: 'abierto', finMs: null, finServidor: null, cierreDeclarado: false, nota: '' });
+  const cierre = () => ({ estado: 'cerrado', finMs: Date.now(), finServidor: serverTimestamp(), cierreDeclarado: false });
+
+  // crear entrada
+  await pasa('Ivette registra SU entrada', setDoc(doc(iv, 'registro_turnos', 'iv1'), entrada('ivette')));
+  await pasa('Erika registra SU entrada', setDoc(doc(er, 'registro_turnos', 'er1'), { ...entrada('erika'), empleadoId: '2222', empleado: 'Erika', rol: 'Compras' }));
+  await falla('Ivette NO registra entrada a nombre de Erika', setDoc(doc(iv, 'registro_turnos', 'falso1'), entrada('erika')));
+  await falla('Entrada con hora inventada (no del servidor)', setDoc(doc(iv, 'registro_turnos', 'falso2'), { ...entrada('ivette'), inicioServidor: Timestamp.fromMillis(1000) }));
+  await falla('Entrada que nace ya cerrada', setDoc(doc(iv, 'registro_turnos', 'falso3'), { ...entrada('ivette'), estado: 'cerrado' }));
+  await falla('Entrada con salida ya puesta', setDoc(doc(iv, 'registro_turnos', 'falso4'), { ...entrada('ivette'), finMs: 5 }));
+  await falla('Entrada con campo extra', setDoc(doc(iv, 'registro_turnos', 'falso5'), { ...entrada('ivette'), horasExtra: 9 }));
+
+  // leer
+  await pasa('Ivette lee su turno', getDoc(doc(iv, 'registro_turnos', 'iv1')));
+  await pasa('Ivette lista SOLO los suyos', getDocs(query(collection(iv, 'registro_turnos'), where('email', '==', 'ivette' + DOM))));
+  await pasa('Ivette busca su turno abierto', getDocs(query(collection(iv, 'registro_turnos'), where('email', '==', 'ivette' + DOM), where('estado', '==', 'abierto'))));
+  await falla('Ivette NO lee el turno de Erika', getDoc(doc(iv, 'registro_turnos', 'er1')));
+  await falla('Ivette NO lista todos', getDocs(collection(iv, 'registro_turnos')));
+  await pasa('Director lista todos por fecha', getDocs(query(collection(jm, 'registro_turnos'), where('fecha', '>=', '2026-12-01'), where('fecha', '<=', '2026-12-31'))));
+  await pasa('Gerencia lee el turno de Ivette', getDoc(doc(vi, 'registro_turnos', 'iv1')));
+
+  // cerrar
+  await falla('Ivette NO cierra el turno de Erika', updateDoc(doc(iv, 'registro_turnos', 'er1'), cierre()));
+  await falla('Director NO cierra el turno de otra persona', updateDoc(doc(jm, 'registro_turnos', 'iv1'), cierre()));
+  await falla('Cerrar con hora de salida inventada', updateDoc(doc(iv, 'registro_turnos', 'iv1'), { ...cierre(), finServidor: Timestamp.fromMillis(1000) }));
+  await falla('Cerrar cambiando la hora de entrada', updateDoc(doc(iv, 'registro_turnos', 'iv1'), { ...cierre(), inicioMs: 1 }));
+  await falla('Cerrar cambiando de quién es', updateDoc(doc(iv, 'registro_turnos', 'iv1'), { ...cierre(), email: 'erika' + DOM }));
+  await falla('"Cerrar" dejándolo abierto', updateDoc(doc(iv, 'registro_turnos', 'iv1'), { ...cierre(), estado: 'abierto' }));
+  await pasa('Ivette cierra SU turno', updateDoc(doc(iv, 'registro_turnos', 'iv1'), cierre()));
+
+  // ya cerrado: nadie lo toca
+  await falla('Turno cerrado no se reabre', updateDoc(doc(iv, 'registro_turnos', 'iv1'), { estado: 'abierto' }));
+  await falla('Turno cerrado no se cierra otra vez con otra hora', updateDoc(doc(iv, 'registro_turnos', 'iv1'), cierre()));
+  await falla('Director NO edita un turno cerrado', updateDoc(doc(jm, 'registro_turnos', 'iv1'), { nota: 'corregido' }));
+  await falla('Ivette NO borra su turno', deleteDoc(doc(iv, 'registro_turnos', 'iv1')));
+  await falla('Director NO borra turnos', deleteDoc(doc(jm, 'registro_turnos', 'iv1')));
+  await falla('Gerencia NO borra turnos', deleteDoc(doc(vi, 'registro_turnos', 'er1')));
+
+  // cierre declarado (se le olvidó cerrar): solo cambian los campos de cierre
+  await pasa('Erika cierra declarando su hora de salida', updateDoc(doc(er, 'registro_turnos', 'er1'), { estado: 'cerrado', finMs: Date.now() - 3600000, finServidor: serverTimestamp(), cierreDeclarado: true, nota: 'Olvidé cerrar' }));
+
+  for (const [q, ctx] of Object.entries(intrusos)) {
+    const d = ctx.firestore();
+    await falla(q + ' lee turnos', getDoc(doc(d, 'registro_turnos', 'iv1')));
+    await falla(q + ' lista turnos', getDocs(collection(d, 'registro_turnos')));
+    await falla(q + ' crea turnos', setDoc(doc(d, 'registro_turnos', 'x'), entrada('ivette')));
   }
 }
 

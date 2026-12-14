@@ -173,5 +173,31 @@ service cloud.firestore {
     match /transferencias/{id} { allow read, write: if esStaff(); }
     match /unidades/{id} { allow read, write: if esStaff(); }
     match /bitacora_borrados/{id} { allow read, write: if esStaff(); }
+
+    // ── Registro de turnos (entrada y salida del personal) ──
+    // Es un registro de control de asistencia: NO se edita ni se borra, ni siquiera Dirección.
+    //  - Cada quien solo crea SU entrada (el correo del registro es el de su sesión) y solo puede
+    //    CERRAR su turno abierto, una vez. Al cerrar solo cambian estado/hora de salida/nota.
+    //  - La hora que cuenta es la del servidor de Google (request.time), no la del celular.
+    //  - Cada quien lee solo los suyos; Director y Gerencia leen todos.
+    match /registro_turnos/{id} {
+      allow read: if esAdmin() || (esStaff() && resource.data.email == request.auth.token.get('email', ''));
+      allow create: if esStaff()
+        && request.resource.data.keys().hasOnly(['empleadoId', 'empleado', 'rol', 'email', 'fecha', 'inicioMs', 'inicioServidor', 'estado', 'finMs', 'finServidor', 'cierreDeclarado', 'nota'])
+        && request.resource.data.email == request.auth.token.get('email', '')
+        && request.resource.data.estado == 'abierto'
+        && request.resource.data.inicioServidor == request.time
+        && request.resource.data.finMs == null
+        && request.resource.data.finServidor == null
+        && request.resource.data.cierreDeclarado == false;
+      allow update: if esStaff()
+        && resource.data.email == request.auth.token.get('email', '')
+        && resource.data.estado == 'abierto'
+        && request.resource.data.estado == 'cerrado'
+        && request.resource.data.finMs is number
+        && request.resource.data.finServidor == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'finMs', 'finServidor', 'cierreDeclarado', 'nota']);
+      allow delete: if false;
+    }
   }
 }
