@@ -101,7 +101,7 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
 .cot-list-item .cot-cliente{font-size:13px;font-weight:700;}
 .cot-list-item .cot-meta{font-size:11px;color:var(--suave);margin-top:3px;}
 .cot-list-item .cot-total{font-family:'Bebas Neue',sans-serif;font-size:18px;color:var(--naranja);letter-spacing:1px;}
-@media print{.no-print{display:none!important;} body{background:#fff;} .nota-paper{box-shadow:none!important;} .hdr{display:none!important;} #nota-content{display:none!important;} #nota-print-wrapper{display:block!important;} @page{size:letter portrait;margin:5mm;} .nota-venta-wrapper{page-break-after:always;} .nota-venta-wrapper:last-child{page-break-after:auto;}}
+@media print{.no-print{display:none!important;} body{background:#fff;} .nota-paper{box-shadow:none!important;} .hdr{display:none!important;} #nota-content{display:none!important;} .toast,#aviso-choferes-flotante,#btn-compartir-pago-tk-container,#btn-whatsapp-cot-container{display:none!important;} #nota-print-wrapper{display:block!important;} @page{size:letter portrait;margin:5mm;} .nota-venta-wrapper{page-break-after:always;} .nota-venta-wrapper:last-child{page-break-after:auto;}}
 /* ════ NV — impresión media carta, 2 copias por hoja ════
    Reglas planas (no solo dentro de @media print): el sandbox de medición
    (#nota-print-sandbox) usa las mismas clases para calcular en pantalla, ANTES
@@ -1347,6 +1347,12 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
         <select id="inv-filtro-familia" onchange="renderInventarioLista()" style="width:100%;padding:10px;margin-bottom:10px;border:1.5px solid var(--borde);border-radius:10px;font-family:'Barlow',sans-serif;font-size:13px;font-weight:600;background:#FAFAF8;">
           <option value="todas">Todas las familias</option>
         </select>
+        <select id="inv-filtro-precio" onchange="renderInventarioLista()" style="width:100%;padding:10px;margin-bottom:10px;border:1.5px solid var(--borde);border-radius:10px;font-family:'Barlow',sans-serif;font-size:13px;font-weight:600;background:#FAFAF8;">
+          <option value="todos">💲 Precio: todos</option>
+          <option value="sinprecio">💲 Solo los que NO tienen precio</option>
+          <option value="conprecio">💲 Solo los que ya tienen precio</option>
+          <option value="servicios">💲 Concretos y escombro (servicios)</option>
+        </select>
         <div id="inv-count" class="cli-count"></div>
         <div id="inv-lista" style="max-height:60vh;overflow-y:auto;border:1px solid var(--borde);border-radius:10px;"></div>
       </div>
@@ -2149,10 +2155,10 @@ var FAMILIAS_SERIES = [
 
 // ════ PERMISOS POR ROL — matriz editable (tab Inventario, solo Director/Gerencia) ════
 var PERMISOS_ROLES_DEFAULT = {
-  Ventas:   { agregarProducto:true,  agregarTruper:false, editar:false, borrar:false, borrarClientes:false, ajustarExistencia:false },
-  Compras:  { agregarProducto:true,  agregarTruper:true,  editar:false, borrar:false, borrarClientes:false, ajustarExistencia:true  },
-  Gerencia: { agregarProducto:true,  agregarTruper:true,  editar:true,  borrar:true,  borrarClientes:true,  ajustarExistencia:true  },
-  Director: { agregarProducto:true,  agregarTruper:true,  editar:true,  borrar:true,  borrarClientes:true,  ajustarExistencia:true  }
+  Ventas:   { agregarProducto:true,  agregarTruper:false, editar:false, editarPrecio:true,  borrar:false, borrarClientes:false, ajustarExistencia:false },
+  Compras:  { agregarProducto:true,  agregarTruper:true,  editar:false, editarPrecio:false, borrar:false, borrarClientes:false, ajustarExistencia:true  },
+  Gerencia: { agregarProducto:true,  agregarTruper:true,  editar:true,  editarPrecio:true,  borrar:true,  borrarClientes:true,  ajustarExistencia:true  },
+  Director: { agregarProducto:true,  agregarTruper:true,  editar:true,  editarPrecio:true,  borrar:true,  borrarClientes:true,  ajustarExistencia:true  }
 };
 var permisosRolesCache = JSON.parse(JSON.stringify(PERMISOS_ROLES_DEFAULT));
 
@@ -3200,6 +3206,11 @@ function puedeAgregarProducto() {
 function puedeAgregarProductoTruper() {
   return tienePermisoRol('agregarTruper');
 }
+// Poner o cambiar SOLO el precio de venta de un producto (sin tocar clave, familia, existencia ni nada más).
+// Quien puede "Editar" completo también puede.
+function puedeEditarPrecio() {
+  return tienePermisoRol('editarPrecio') || tienePermisoRol('editar');
+}
 function puedeVerPanelPermisos() {
   return currentPin === '9900' || (currentUser && currentUser.role === 'Gerencia');
 }
@@ -3257,30 +3268,42 @@ function renderInventarioLista() {
   var puedeBorrar = puedeBorrarProducto();
   var puedeHistorial = puedeVerHistorialInventario();
 
-  var lista = inventarioCache.filter(function(p){
+  var selPrecio = document.getElementById('inv-filtro-precio');
+  var fPrecio = selPrecio ? selPrecio.value : 'todos';
+  var puedePrecio = puedeEditarPrecio();
+  // Concretos y escombro son "servicio": no están en el inventario, pero también llevan precio
+  var base = fPrecio === 'servicios' ? productos.filter(function(p){ return p.tipo === 'servicio'; }) : inventarioCache;
+  var tope = (fPrecio === 'sinprecio' || fPrecio === 'servicios') ? 2000 : 300;
+  var lista = base.filter(function(p){
     var matchQ = !q || p.clave.toLowerCase().indexOf(q) !== -1 || (p.descripcion||'').toLowerCase().indexOf(q) !== -1;
     var matchFam = familia === 'todas' || p.familia === familia;
-    return matchQ && matchFam;
-  }).slice(0, 300);
+    var matchPrecio = fPrecio === 'sinprecio' ? !(p.precio > 0) : (fPrecio === 'conprecio' ? p.precio > 0 : true);
+    return matchQ && matchFam && matchPrecio;
+  }).slice(0, tope);
 
   document.getElementById('inv-count').textContent = lista.length + ' productos' +
-    (lista.length === 300 ? ' (primeros 300 — refina tu búsqueda)' : '');
+    (lista.length === tope ? ' (primeros ' + tope + ' — refina tu búsqueda)' : '');
 
   var html = '';
   lista.forEach(function(p){
     var ex = p.existencia || 0;
     var inactivo = p.activo === false;
-    var bg = inactivo ? '#E5E5E5' : (ex <= 0 ? '#EF4444' : (ex <= (p.min||0) ? '#FFF2CC' : ''));
+    var esServicio = p.tipo === 'servicio';
+    var bg = inactivo ? '#E5E5E5' : (esServicio ? '' : (ex <= 0 ? '#EF4444' : (ex <= (p.min||0) ? '#FFF2CC' : '')));
     var badge = p.insumoClave ? ' <span title="Descuenta insumo ' + p.insumoClave + '" style="cursor:help;">📦</span>' : '';
     if(inactivo) badge += ' <span style="color:#DC2626;font-size:10px;font-weight:700;">· INACTIVO</span>';
     html += '<div class="cli-item" style="' + (bg ? 'background:' + bg + ';' : '') + 'display:flex;justify-content:space-between;align-items:center;gap:10px;">' +
       '<div><div class="cli-nombre">' + p.clave + ' · ' + p.descripcion + badge + '</div>' +
       '<div class="cli-tel">' + p.familia + ' · ' + (p.ubicacion || 'Sin ubicación') + '</div></div>' +
       '<div style="text-align:right;flex-shrink:0;">' +
-      '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:18px;">' + ex + '</div>' +
-      '<div style="font-size:10px;color:var(--suave);">min ' + (p.min||0) + ' · max ' + (p.max||0) + '</div>' +
-      (p.precio > 0 ? '<div style="font-size:11px;font-weight:700;color:#1D7A4F;">💲 ' + fmtMoney(p.precio) + '</div>' : '') +
-      (puedeAjustar ? '<button class="btn btn-gris" style="font-size:10px;padding:4px 8px;margin-top:4px;" onclick="abrirAjusteExistencia(\'' + p.clave + '\')">✏️ Ajustar</button>' : '') +
+      (esServicio
+        ? '<div style="font-size:11px;font-weight:700;color:#6B6560;">SERVICIO · sin inventario</div>'
+        : '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:18px;">' + ex + '</div>' +
+          '<div style="font-size:10px;color:var(--suave);">min ' + (p.min||0) + ' · max ' + (p.max||0) + '</div>') +
+      (puedePrecio
+        ? inputPrecioRapidoHTML(p)
+        : (p.precio > 0 ? '<div style="font-size:11px;font-weight:700;color:#1D7A4F;">💲 ' + fmtMoney(p.precio) + '</div>' : '')) +
+      (puedeAjustar && !esServicio ? '<button class="btn btn-gris" style="font-size:10px;padding:4px 8px;margin-top:4px;" onclick="abrirAjusteExistencia(\'' + p.clave + '\')">✏️ Ajustar</button>' : '') +
       (esSuper ? ' <button class="btn btn-gris" style="font-size:10px;padding:4px 8px;margin-top:4px;" onclick="abrirEditarProducto(\'' + p.clave + '\')">⚙️ Editar</button>' : '') +
       (puedeBorrar ? ' <button class="btn btn-gris" style="font-size:10px;padding:4px 8px;margin-top:4px;" onclick="cambiarActivoProducto(\'' + p.clave + '\',' + (inactivo ? 'true' : 'false') + ')">' + (inactivo ? '♻️ Reactivar' : '🗑 Desactivar') + '</button>' : '') +
       (puedeBorrar && ex === 0 ? ' <button class="btn btn-gris" style="font-size:10px;padding:4px 8px;margin-top:4px;color:#DC2626;" onclick="eliminarProducto(\'' + p.clave + '\')">❌ Eliminar</button>' : '') +
@@ -3288,6 +3311,64 @@ function renderInventarioLista() {
       '</div></div>';
   });
   document.getElementById('inv-lista').innerHTML = html || '<div style="padding:20px;text-align:center;color:var(--suave);font-size:13px;">Sin resultados</div>';
+}
+
+// ════ Captura rápida de precios — directo en la lista de Inventario ════
+// Escribe el precio y Enter: se guarda y salta al siguiente producto. Solo cambia el precio (y deja quién y cuándo).
+// OJO: con la sincronización a Shopify encendida, un cambio de precio se publica en la tienda en línea.
+function inputPrecioRapidoHTML(p) {
+  return '<div style="margin-top:4px;display:flex;align-items:center;justify-content:flex-end;gap:4px;">' +
+    '<span style="font-size:12px;">💲</span>' +
+    '<input type="number" class="inv-precio-input" value="' + (p.precio > 0 ? p.precio : '') + '" placeholder="Precio" min="0" step="0.01" inputmode="decimal" ' +
+    'onchange="guardarPrecioRapido(\'' + p.clave + '\', this)" onkeydown="teclaPrecioRapido(event, this)" ' +
+    'style="width:92px;padding:5px 7px;border:1.5px solid ' + (p.precio > 0 ? '#86EFAC' : '#D8D0C8') + ';border-radius:7px;font-size:13px;font-weight:700;text-align:right;">' +
+    '</div>';
+}
+function teclaPrecioRapido(ev, input) {
+  if(ev.key !== 'Enter') return;
+  ev.preventDefault();
+  var todos = Array.prototype.slice.call(document.querySelectorAll('#inv-lista .inv-precio-input'));
+  var sig = todos[todos.indexOf(input) + 1];
+  input.blur();   // dispara el guardado
+  if(sig) { sig.focus(); sig.select(); }
+}
+function guardarPrecioRapido(clave, input) {
+  if(!puedeEditarPrecio()) { showToast('⚠️ Sin permisos para poner precios'); return; }
+  var p = productosIndex[clave];
+  if(!p || !db) return;
+  var anterior = p.precio > 0 ? p.precio : 0;
+  var texto = String(input.value).trim();
+  var nuevo = texto === '' ? 0 : redondearCentavos(parseFloat(texto));
+  if(isNaN(nuevo) || nuevo < 0) { input.value = anterior > 0 ? anterior : ''; showToast('⚠️ Precio no válido'); return; }
+  if(nuevo === anterior) return;
+  // Un cambio brusco de un precio que ya existía casi siempre es error de dedo
+  if(anterior > 0 && nuevo === 0 && !confirm('¿Quitar el precio de ' + p.descripcion + '? (hoy: ' + fmtMoney(anterior) + ')')) { input.value = anterior; return; }
+  if(anterior > 0 && nuevo > 0 && (nuevo > anterior * 2 || nuevo < anterior / 2) &&
+     !confirm(p.descripcion + '\n\nEl precio pasa de ' + fmtMoney(anterior) + ' a ' + fmtMoney(nuevo) + '. ¿Está bien?')) { input.value = anterior; return; }
+  var cambios = { precio: nuevo, precioAnterior: anterior, precioActualizadoPor: currentUser ? currentUser.name : 'Desconocido', precioActualizadoEl: Date.now() };
+  input.disabled = true;
+  db.collection('productos').doc(clave).update(cambios).then(function(){
+    Object.assign(p, cambios);
+    input.disabled = false;
+    input.style.borderColor = '#22C55E';
+    input.style.background = '#ECFDF5';
+    var sel = document.getElementById('inv-filtro-precio');
+    if(sel && sel.value === 'sinprecio' && nuevo > 0) {
+      // en la lista de "sin precio", el que ya quedó se va quitando
+      var fila = input.closest('.cli-item');
+      setTimeout(function(){
+        if(fila && fila.parentNode) fila.parentNode.removeChild(fila);
+        var restantes = document.querySelectorAll('#inv-lista .cli-item').length;
+        var cnt = document.getElementById('inv-count');
+        if(cnt) cnt.textContent = restantes + ' productos sin precio en esta lista';
+      }, 700);
+    }
+  }).catch(function(e){
+    console.log('Error guardando precio:', e);
+    input.disabled = false;
+    input.value = anterior > 0 ? anterior : '';
+    showToast('⚠️ No se pudo guardar el precio. Revisa tu internet e intenta de nuevo.');
+  });
 }
 
 // Desactivar un código: deja de salir en los buscadores de venta y compra, pero el historial
@@ -3495,6 +3576,12 @@ function guardarEdicionProducto(clave) {
   };
   if(puedeBorrarProducto()) {
     cambios.activo = document.getElementById('ep-activo').value === 'true';
+  }
+  var precioPrevio = p.precio > 0 ? p.precio : 0;
+  if(cambios.precio !== precioPrevio) {
+    cambios.precioAnterior = precioPrevio;
+    cambios.precioActualizadoPor = currentUser ? currentUser.name : 'Desconocido';
+    cambios.precioActualizadoEl = Date.now();
   }
   db.collection('productos').doc(clave).update(cambios).then(function(){
     Object.assign(p, cambios);
@@ -3818,6 +3905,7 @@ var PERMISOS_ACCIONES = [
   { key:'agregarProducto', label:'Agregar producto' },
   { key:'agregarTruper', label:'Agregar Truper' },
   { key:'editar', label:'Editar' },
+  { key:'editarPrecio', label:'Poner/cambiar precio' },
   { key:'borrar', label:'Borrar/desactivar productos' },
   { key:'borrarClientes', label:'Borrar/desactivar clientes' },
   { key:'ajustarExistencia', label:'Ajustar existencia' }
@@ -5925,6 +6013,8 @@ function confirmarCierrePedido(docId) {
               timestamp: Date.now()
             }).catch(function(e){ console.log(e); showToast('⚠️ Error al crear cuenta por cobrar'); });
           }
+          // La nota se abre lista para imprimir sin que tengan que salirse del menú de venta
+          setTimeout(function(){ imprimirNotaDespuesDeVenta(cot, pedido); }, 600);
         }).catch(function(e){ console.log(e); showToast('⚠️ Error al crear pedido'); });
       }).catch(function(e){ console.log(e); showToast('⚠️ Error al verificar pedido'); });
     }
@@ -9955,8 +10045,11 @@ function cargarCuentasCobrar() {
   db.collection('cuentas_cobrar').where('estado','==','pendiente').get().then(function(snap) {
     cuentasCobrar = [];
     snap.forEach(function(doc) { cuentasCobrar.push(Object.assign({_docId: doc.id}, doc.data())); });
+    // De la más actual a la más vieja (por fecha de la cuenta; a igual fecha, la más reciente primero)
     cuentasCobrar.sort(function(a, b) {
-      return (a.vencimiento || a.fecha || '').localeCompare(b.vencimiento || b.fecha || '');
+      var fa = a.fecha || '', fb = b.fecha || '';
+      if(fa !== fb) return fb.localeCompare(fa);
+      return (b.timestamp || 0) - (a.timestamp || 0);
     });
     renderCuentasCobrar();
   }).catch(function(e) { console.log(e); cont.innerHTML = '<div style="padding:12px;color:#EF4444;">Error al cargar</div>'; });
@@ -15603,6 +15696,32 @@ function imprimirNotaVenta() {
   document.getElementById('nota-print-wrapper').innerHTML = hojasHTML;
   obtenerSandboxImpresionNota().innerHTML = '';
   setTimeout(function(){ window.print(); }, 50);
+}
+
+// Al confirmar una venta: arma la nota, abre el diálogo de impresión (2 copias media carta) y, cuando se cierra,
+// regresa a la pantalla donde estaban. La nota solo se puede imprimir con su pestaña activa, por eso el cambio.
+function imprimirNotaDespuesDeVenta(cot, pedido) {
+  var panelPrev = document.querySelector('.panel.active');
+  var tabPrev = panelPrev ? panelPrev.id.replace('panel-', '') : '';
+  var btnPrev = document.querySelector('.tab.active');
+  var yaVolvio = false;
+  function volver() {
+    if(yaVolvio) return;
+    yaVolvio = true;
+    window.removeEventListener('afterprint', volver);
+    var panelNota = document.getElementById('panel-nota');
+    if(tabPrev && tabPrev !== 'nota' && panelNota && panelNota.classList.contains('active')) switchTab(tabPrev, btnPrev);
+  }
+  try {
+    window.addEventListener('afterprint', volver);
+    pintarNotaDesdeCotizacionPedido(cot, pedido);
+    if(!document.querySelectorAll('#nota-content .nota-table tbody tr').length) { volver(); return; }
+    imprimirNotaVenta();
+  } catch(e) {
+    window.removeEventListener('afterprint', volver);
+    console.log('Error abriendo la impresión de la nota:', e);
+    showToast('⚠️ No se pudo abrir la impresión. Abre la nota desde Notas de venta.');
+  }
 }
 
 // ════ FLOTA (FlotaManager integrado) ════
