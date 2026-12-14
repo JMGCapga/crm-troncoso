@@ -27,7 +27,7 @@
 - Las reglas lo hacen un registro de control: cada quien crea SU entrada y la cierra una sola vez; **nadie lo edita ni lo borra, ni Dirección**. La hora que cuenta es la del servidor de Google, no la del celular.
 - **Hay que publicar las reglas ANTES (o al mismo tiempo) que el CRM nuevo**: Firestore → Reglas → pegar `firestore.rules` → Publicar. Si el CRM sale antes, al entrar esas 5 personas verán el aviso "el registro de turnos aún no está activado".
 - Si alguien olvida cerrar, al otro día declara su hora de salida y queda marcado como "salida declarada". No hay forma de corregir un turno ya guardado: es a propósito.
-- Es independiente del "Inicio de turno" de Flota (colección `kilometraje`), que registra el vehículo (km y foto del odómetro).
+- Se engancha con lo que ya hacían: al **enviar el corte** (Cerrar mi turno de Ivette y Erika) se cierra su turno registrado; al **iniciar y finalizar el turno de Flota** (Francisco, Agustín, Carlos) se abre y se cierra el suyo. En "Observaciones" queda anotado por qué se cerró. Los datos del vehículo siguen aparte, en `kilometraje`.
 
 ## Regresar atrás
 Firebase Console → Firestore → Reglas → **Historial** → restaurar la versión anterior (igual en Storage). El CRM nuevo sigue funcionando con las reglas viejas.

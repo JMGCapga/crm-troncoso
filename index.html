@@ -6985,6 +6985,7 @@ function enviarCierreTurno() {
     return db.collection('cierres_turno').add(cierre).then(function(){
       showToast('✅ Turno cerrado — resumen listo para Viridiana');
       abrirWhatsApp();
+      if(typeof turnoCerrarDesdeCorte === 'function') turnoCerrarDesdeCorte();   // el mismo gesto cierra su turno del registro de turnos
       var det = document.getElementById('cierre-turno-detalle');
       if(det) det.innerHTML = '<div style="padding:14px;text-align:center;font-weight:700;color:#15803D;">✅ Turno cerrado a las ' + cierre.hora + '</div>';
       cierreTurnoActual = null;
@@ -15876,6 +15877,7 @@ function iniciarTurnoFlota(){
     document.getElementById('flota-op-foto-odometro').value = '';
     document.getElementById('flota-foto-preview-odometro').style.display = 'none';
     renderTurnoActivoFlota();
+    if(typeof turnoIniciarDesdeFlota === 'function') turnoIniciarDesdeFlota();   // también registra su entrada en el registro de turnos
   }).catch(function(e){ console.log(e); showToast('⚠️ Error al iniciar turno' + (e && e.code ? ' (' + e.code + ')' : '') + '. Toma la foto otra vez e intenta de nuevo.'); });
 }
 
@@ -15925,6 +15927,7 @@ function cerrarTurnoConDatos(turno, kmLlegada){
     document.getElementById('flota-foto-preview-cierre').style.display = 'none';
     document.getElementById('flota-turno-no-encontrado').style.display = 'none';
     renderTurnoActivoFlota();
+    if(typeof turnoCerrarDesdeFlota === 'function') turnoCerrarDesdeFlota();   // también cierra su turno del registro de turnos
   }).catch(function(e){ console.log('Error al finalizar turno:', e); showToast('⚠️ Error al finalizar turno'); });
 }
 
@@ -15964,6 +15967,7 @@ function cerrarTurnoManual(){
     document.getElementById('flota-foto-preview-cierre').style.display = 'none';
     document.getElementById('flota-turno-no-encontrado').style.display = 'none';
     renderTurnoActivoFlota();
+    if(typeof turnoCerrarDesdeFlota === 'function') turnoCerrarDesdeFlota();
   }).catch(function(e){ console.log('Error en cierre manual:', e); showToast('⚠️ Error al cerrar el turno'); });
 }
 
@@ -17250,7 +17254,7 @@ function turnoOfrecerInicio() {
       '<button type="button" class="btn btn-naranja" style="flex:2;background:#16A34A;" onclick="turnoIniciar()">▶ Iniciar turno</button>' +
     '</div>');
 }
-function turnoIniciar() {
+function turnoIniciar(motivo) {
   turnoCerrarModal();
   if(turnoEnCurso || turnoActual || !esEmpleadoDeTurno() || !db) return;
   var quien = currentPin;
@@ -17258,7 +17262,7 @@ function turnoIniciar() {
   var datos = {
     empleadoId: currentPin, empleado: currentUser.name, rol: currentUser.role, email: currentUser.email,
     fecha: fechaISOLocal(), inicioMs: ahora, inicioServidor: firebase.firestore.FieldValue.serverTimestamp(),
-    estado: 'abierto', finMs: null, finServidor: null, cierreDeclarado: false, nota: ''
+    estado: 'abierto', finMs: null, finServidor: null, cierreDeclarado: false, nota: (typeof motivo === 'string' ? motivo : '')
   };
   var ref = db.collection('registro_turnos').doc();
   turnoEnCurso = true; turnoPintarChip();
@@ -17291,7 +17295,7 @@ function turnoConfirmarCierre() {
       '<button type="button" class="btn btn-naranja" style="flex:2;background:#DC2626;" onclick="turnoCerrar(false)">⏹ Cerrar turno</button>' +
     '</div>');
 }
-function turnoCerrar(salir) {
+function turnoCerrar(salir, motivo) {
   turnoCerrarModal();
   if(turnoEnCurso || !turnoActual || !db) return;
   if(turnoActual.fecha !== fechaISOLocal()) { turnoPedirSalidaOlvidada(); return; }
@@ -17300,9 +17304,9 @@ function turnoCerrar(salir) {
   var fin = Date.now();
   turnoEnCurso = true; turnoPintarChip();
   var aviso = setTimeout(function() { showToast('⏳ Sin señal: tu salida se guardará sola cuando regrese el internet. No vuelvas a tocar el botón.'); }, 8000);
-  db.collection('registro_turnos').doc(t._docId).update({
-    estado: 'cerrado', finMs: fin, finServidor: firebase.firestore.FieldValue.serverTimestamp(), cierreDeclarado: false
-  }).then(function() {
+  var cambios = { estado: 'cerrado', finMs: fin, finServidor: firebase.firestore.FieldValue.serverTimestamp(), cierreDeclarado: false };
+  if(typeof motivo === 'string' && motivo) cambios.nota = motivo;   // queda en "Observaciones": por qué se cerró
+  db.collection('registro_turnos').doc(t._docId).update(cambios).then(function() {
     clearTimeout(aviso);
     if(currentPin !== quien) return;
     turnoEnCurso = false; turnoActual = null; turnoPintarChip();
@@ -17314,6 +17318,24 @@ function turnoCerrar(salir) {
     turnoEnCurso = false; turnoPintarChip();
     turnoMostrarError(e, 'cerrar tu turno');
   });
+}
+
+// ── Enganches: el corte de caja y el turno de Flota ya dicen "empecé" o "terminé"; el registro lo toma de ahí ──
+// Solo actúan si ya se revisó el estado del turno, no hay un guardado en curso y el turno abierto es de hoy
+// (uno viejo siempre se resuelve con la pantalla de "turno sin cerrar").
+function turnoCerrarDesdeCorte() {
+  if(!esEmpleadoDeTurno() || !turnoEstadoCargado || turnoErrorCarga || !turnoActual || turnoEnCurso) return;
+  if(turnoActual.fecha !== fechaISOLocal()) return;
+  turnoCerrar(false, 'Cerrado al enviar el corte de caja');
+}
+function turnoCerrarDesdeFlota() {
+  if(!esEmpleadoDeTurno() || !turnoEstadoCargado || turnoErrorCarga || !turnoActual || turnoEnCurso) return;
+  if(turnoActual.fecha !== fechaISOLocal()) return;
+  turnoCerrar(false, 'Cerrado al finalizar el turno de Flota');
+}
+function turnoIniciarDesdeFlota() {
+  if(!esEmpleadoDeTurno() || !turnoEstadoCargado || turnoErrorCarga || turnoActual || turnoEnCurso) return;
+  turnoIniciar('Entrada registrada al iniciar el turno de Flota');
 }
 
 // Se les olvidó cerrar: declaran a qué hora salieron. Queda marcado como "salida declarada" y Dirección lo ve.

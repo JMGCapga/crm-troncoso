@@ -237,6 +237,8 @@ console.log('\n8) Registro de turnos: se crea una vez, se cierra una vez, no se 
   await falla('Entrada que nace ya cerrada', setDoc(doc(iv, 'registro_turnos', 'falso3'), { ...entrada('ivette'), estado: 'cerrado' }));
   await falla('Entrada con salida ya puesta', setDoc(doc(iv, 'registro_turnos', 'falso4'), { ...entrada('ivette'), finMs: 5 }));
   await falla('Entrada con campo extra', setDoc(doc(iv, 'registro_turnos', 'falso5'), { ...entrada('ivette'), horasExtra: 9 }));
+  await pasa('Entrada con nota del motivo (la manda Flota)', setDoc(doc(iv, 'registro_turnos', 'iv2'), { ...entrada('ivette'), nota: 'Entrada registrada al iniciar el turno de Flota' }));
+  await pasa('Cierre con nota del motivo (corte de caja)', updateDoc(doc(iv, 'registro_turnos', 'iv2'), { ...cierre(), nota: 'Cerrado al enviar el corte de caja' }));
 
   // leer
   await pasa('Ivette lee su turno', getDoc(doc(iv, 'registro_turnos', 'iv1')));
