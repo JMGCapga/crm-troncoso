@@ -2181,7 +2181,7 @@ var FAMILIAS_SERIES = [
 // ════ PERMISOS POR ROL — matriz editable (tab Inventario, solo Director/Gerencia) ════
 var PERMISOS_ROLES_DEFAULT = {
   Ventas:   { agregarProducto:true,  agregarTruper:false, editar:false, editarPrecio:true,  borrar:false, borrarClientes:false, ajustarExistencia:false },
-  Compras:  { agregarProducto:true,  agregarTruper:true,  editar:false, editarPrecio:false, borrar:false, borrarClientes:false, ajustarExistencia:true  },
+  Compras:  { agregarProducto:true,  agregarTruper:true,  editar:true,  editarPrecio:true,  borrar:false, borrarClientes:false, ajustarExistencia:true  },   // Erika cubre a Ivette cuando falta: edita productos y precios
   Gerencia: { agregarProducto:true,  agregarTruper:true,  editar:true,  editarPrecio:true,  borrar:true,  borrarClientes:true,  ajustarExistencia:true  },
   Director: { agregarProducto:true,  agregarTruper:true,  editar:true,  editarPrecio:true,  borrar:true,  borrarClientes:true,  ajustarExistencia:true  }
 };
@@ -2789,7 +2789,7 @@ function entrarComo(id){
     initApp();
     if(role === 'Operador') iniciarAvisoPedidosNuevos();   // aviso de pedidos nuevos para los choferes
     iniciarPedidosOnline();   // pedidos pagados en Shopify/Stripe: aviso en tiempo real (Ventas, Compras, Gerencia, Director)
-    if(typeof iniciarBandejaWA === 'function') iniciarBandejaWA();   // Línea B (agente IA): Ventas, Gerencia, Director
+    if(typeof iniciarBandejaWA === 'function') iniciarBandejaWA();   // Línea B (agente IA): Ventas, Compras, Gerencia, Director
     if(typeof iniciarTurnoEmpleado === 'function') iniciarTurnoEmpleado();   // registro de entrada/salida (Ivette, Erika, Francisco, Agustín, Carlos)
     // Si es Compras, revisar cuentas por pagar próximas a vencer y alertar por WhatsApp
     if(role === 'Compras') {
@@ -16874,7 +16874,7 @@ function shEjecutar(modo) {
 // Lee wa_conversaciones en tiempo real. Avisa con sonido SOLO cuando una conversación pasa a
 // "Necesita a Ivette" (las ventas pagadas ya suenan por la bandeja de pedidos en línea).
 // Si Ventas/Director escriben desde aquí, el agente se pausa en esa conversación.
-var WA_ROLES = ['Ventas', 'Gerencia', 'Director'];
+var WA_ROLES = ['Ventas', 'Compras', 'Gerencia', 'Director'];   // Compras (Erika) cubre a Ivette cuando falta
 var waUnsub = null, waMsgUnsub = null, waLista = [], waPrimera = true, waAbierta = null, waFiltro = 'atencion', waMensajes = [], waTimer = null;
 var WA_ESTADOS = {
   AGENTE:            { t: '🤖 Agente atendiendo', c: '#2563EB', bg: '#DBEAFE' },
