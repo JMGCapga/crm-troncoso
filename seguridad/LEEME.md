@@ -29,6 +29,13 @@
 - Si alguien olvida cerrar, al otro día declara su hora de salida y queda marcado como "salida declarada". No hay forma de corregir un turno ya guardado: es a propósito.
 - Se engancha con lo que ya hacían: al **enviar el corte** (Cerrar mi turno de Ivette y Erika) se cierra su turno registrado; al **iniciar y finalizar el turno de Flota** (Francisco, Agustín, Carlos) se abre y se cierra el suyo. En "Observaciones" queda anotado por qué se cerró. Los datos del vehículo siguen aparte, en `kilometraje`.
 
+## Teléfonos de la empresa (los operadores solo entran desde uno autorizado)
+- Colección `dispositivos_empresa`. Francisco, Agustín Lara y Carlos J. Escobar solo pueden entrar al CRM y registrar su turno desde un teléfono que Director o Gerencia hayan autorizado. Con un teléfono personal, al teclear su PIN les sale "Este teléfono no es de la empresa" y se cierra su sesión.
+- **Cómo se autoriza:** abrir el CRM en el teléfono de la empresa (en el mismo navegador o ícono que usarán los operadores), entrar como Director o Gerencia → pestaña **🕐 Turnos** → tarjeta **📱 Teléfonos de la empresa** → nombre ("Teléfono Flota 1") → **Autorizar este teléfono**. Ahí mismo se revoca o reactiva (no se borran: queda historial).
+- Cómo funciona: cada teléfono guarda un id al azar en su navegador (`localStorage`, clave `troncoso_dispositivo_id`). Las reglas exigen ese id **activo** para crear el turno de un operador (`registro_turnos.dispositivoId`), y el CRM lo revisa al entrar y cada 2 minutos al volver a la pantalla. En el visor de Turnos, la observación dice "entrada desde: <nombre del teléfono>".
+- **Orden de salida (importante):** 1) publicar las reglas, 2) subir el CRM, 3) autorizar el teléfono de la empresa **antes** de que los operadores vuelvan a entrar. Sin ningún teléfono autorizado, los operadores no pueden entrar (a propósito). Con las reglas viejas, al entrar ven "Falta activar el candado de teléfonos en Firebase".
+- Límites honestos: borrar los datos del navegador o abrirlo en modo privado quita el id y hay que autorizar otra vez; en iPhone el ícono de pantalla de inicio y Safari NO comparten datos (autorizar desde el mismo que usarán). Las reglas obligan el teléfono de la empresa solo para el **turno**; el resto de pantallas (Flota, pedidos) las cierra el CRM en el teléfono, no Firebase. No identifica el aparato físico: identifica un navegador al que se le dio permiso.
+
 ## Regresar atrás
 Firebase Console → Firestore → Reglas → **Historial** → restaurar la versión anterior (igual en Storage). El CRM nuevo sigue funcionando con las reglas viejas.
 

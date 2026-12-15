@@ -277,6 +277,77 @@ console.log('\n8) Registro de turnos: se crea una vez, se cierra una vez, no se 
   }
 }
 
+console.log('\n9) Teléfonos de la empresa: solo Director/Gerencia los autorizan; los operadores solo registran turno desde uno activo');
+{
+  const TEL_OK = 'telefono-empresa-activo-0001';
+  const TEL_REV = 'telefono-empresa-revocado-02';
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const d = ctx.firestore();
+    await setDoc(doc(d, 'dispositivos_empresa', TEL_OK), { nombre: 'Teléfono Flota 1', activo: true, autorizadoPor: 'Jose Manuel', autorizadoEmail: 'josemanuel' + DOM, autorizadoMs: 1 });
+    await setDoc(doc(d, 'dispositivos_empresa', TEL_REV), { nombre: 'Teléfono viejo', activo: false, autorizadoPor: 'Jose Manuel', autorizadoEmail: 'josemanuel' + DOM, autorizadoMs: 1, revocadoPor: 'Jose Manuel' });
+  });
+  const jm = ctxStaff('josemanuel').firestore();
+  const vi = ctxStaff('viridiana').firestore();
+  const iv = ctxStaff('ivette').firestore();
+  const fr = ctxStaff('francisco').firestore();
+  const ag = ctxStaff('agustin').firestore();
+  const ca = ctxStaff('carlos').firestore();
+  const er = ctxStaff('erika').firestore();
+  const alta = (quien, extra) => ({ nombre: 'Teléfono Flota 2', activo: true, autorizadoPor: 'Admin', autorizadoEmail: quien + DOM, autorizadoEl: serverTimestamp(), autorizadoMs: Date.now(), agente: 'Chrome', ...(extra || {}) });
+  const NUEVO = 'telefono-empresa-nuevo-000003';
+
+  // altas: solo Director y Gerencia
+  await pasa('Director autoriza un teléfono', setDoc(doc(jm, 'dispositivos_empresa', NUEVO), alta('josemanuel')));
+  await pasa('Gerencia autoriza un teléfono', setDoc(doc(vi, 'dispositivos_empresa', 'telefono-empresa-viri-000004'), alta('viridiana')));
+  await falla('Ivette NO autoriza teléfonos', setDoc(doc(iv, 'dispositivos_empresa', 'telefono-empresa-falso-ivette'), alta('ivette')));
+  await falla('Francisco NO se autoriza su propio teléfono', setDoc(doc(fr, 'dispositivos_empresa', 'telefono-empresa-falso-fran'), alta('francisco')));
+  await falla('Erika NO autoriza teléfonos', setDoc(doc(er, 'dispositivos_empresa', 'telefono-empresa-falso-erika'), alta('erika')));
+  await falla('Alta a nombre de otra persona', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-falso-nom1'), alta('viridiana')));
+  await falla('Alta con fecha inventada (no del servidor)', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-falso-fec1'), alta('josemanuel', { autorizadoEl: Timestamp.fromMillis(1000) })));
+  await falla('Alta que nace revocada', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-falso-rev1'), alta('josemanuel', { activo: false })));
+  await falla('Alta con campo extra', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-falso-ext1'), alta('josemanuel', { rol: 'Operador' })));
+  await falla('Alta sin nombre', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-falso-nom2'), alta('josemanuel', { nombre: '' })));
+  await falla('Alta con nombre larguísimo', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-falso-nom3'), alta('josemanuel', { nombre: 'x'.repeat(41) })));
+  await falla('Alta con id corto (adivinable)', setDoc(doc(jm, 'dispositivos_empresa', 'abc'), alta('josemanuel')));
+
+  // lectura: cada quien comprueba el suyo por id; solo admin lista
+  await pasa('Francisco comprueba su teléfono por id', getDoc(doc(fr, 'dispositivos_empresa', TEL_OK)));
+  await pasa('Ivette comprueba un teléfono por id', getDoc(doc(iv, 'dispositivos_empresa', TEL_OK)));
+  await pasa('Director lista los teléfonos', getDocs(collection(jm, 'dispositivos_empresa')));
+  await pasa('Gerencia lista los teléfonos', getDocs(collection(vi, 'dispositivos_empresa')));
+  await falla('Francisco NO lista los teléfonos', getDocs(collection(fr, 'dispositivos_empresa')));
+  await falla('Ivette NO lista los teléfonos', getDocs(collection(iv, 'dispositivos_empresa')));
+
+  // revocar / reactivar: solo admin y solo esos campos
+  await pasa('Director revoca un teléfono', updateDoc(doc(jm, 'dispositivos_empresa', NUEVO), { activo: false, revocadoPor: 'Jose Manuel', revocadoEl: serverTimestamp() }));
+  await pasa('Gerencia reactiva un teléfono', updateDoc(doc(vi, 'dispositivos_empresa', NUEVO), { activo: true }));
+  await falla('Francisco NO revoca ni reactiva', updateDoc(doc(fr, 'dispositivos_empresa', TEL_REV), { activo: true }));
+  await falla('Ivette NO revoca', updateDoc(doc(iv, 'dispositivos_empresa', TEL_OK), { activo: false }));
+  await falla('Admin NO cambia el nombre ni a quién autorizó', updateDoc(doc(jm, 'dispositivos_empresa', TEL_OK), { activo: false, autorizadoPor: 'Otro' }));
+  await falla('Admin NO pone un valor raro en activo', updateDoc(doc(jm, 'dispositivos_empresa', TEL_OK), { activo: 'si' }));
+  await falla('Director NO borra teléfonos', deleteDoc(doc(jm, 'dispositivos_empresa', TEL_OK)));
+  await falla('Gerencia NO borra teléfonos', deleteDoc(doc(vi, 'dispositivos_empresa', TEL_OK)));
+
+  // turnos de operadores: solo con un teléfono de la empresa ACTIVO
+  const entradaOp = (n, nombre, extra) => ({ empleadoId: '3333', empleado: nombre, rol: 'Operador', email: n + DOM, fecha: '2026-12-14', inicioMs: Date.now(), inicioServidor: serverTimestamp(), estado: 'abierto', finMs: null, finServidor: null, cierreDeclarado: false, nota: '', ...(extra || {}) });
+  await pasa('Francisco registra entrada desde el teléfono de la empresa', setDoc(doc(fr, 'registro_turnos', 'op-fr-1'), entradaOp('francisco', 'Francisco', { dispositivoId: TEL_OK })));
+  await pasa('Agustín registra entrada desde el teléfono de la empresa', setDoc(doc(ag, 'registro_turnos', 'op-ag-1'), entradaOp('agustin', 'Agustín', { dispositivoId: TEL_OK })));
+  await pasa('Carlos registra entrada desde el teléfono de la empresa', setDoc(doc(ca, 'registro_turnos', 'op-ca-1'), entradaOp('carlos', 'Carlos', { dispositivoId: TEL_OK })));
+  await falla('Operador sin teléfono de la empresa (personal)', setDoc(doc(fr, 'registro_turnos', 'op-fr-2'), entradaOp('francisco', 'Francisco')));
+  await falla('Operador con teléfono revocado', setDoc(doc(fr, 'registro_turnos', 'op-fr-3'), entradaOp('francisco', 'Francisco', { dispositivoId: TEL_REV })));
+  await falla('Operador con teléfono que no existe', setDoc(doc(fr, 'registro_turnos', 'op-fr-4'), entradaOp('francisco', 'Francisco', { dispositivoId: 'telefono-inventado-0000000009' })));
+  await falla('Operador con id demasiado corto', setDoc(doc(fr, 'registro_turnos', 'op-fr-5'), entradaOp('francisco', 'Francisco', { dispositivoId: 'abc' })));
+  await falla('Operador con dispositivoId que no es texto', setDoc(doc(fr, 'registro_turnos', 'op-fr-6'), entradaOp('francisco', 'Francisco', { dispositivoId: 12345678901234567890 })));
+  await falla('Operador con dispositivoId vacío', setDoc(doc(fr, 'registro_turnos', 'op-fr-7'), entradaOp('francisco', 'Francisco', { dispositivoId: '' })));
+  await pasa('Operador cierra su turno (el cierre no pide teléfono)', updateDoc(doc(fr, 'registro_turnos', 'op-fr-1'), { estado: 'cerrado', finMs: Date.now(), finServidor: serverTimestamp(), cierreDeclarado: false, nota: 'Cerrado al finalizar el turno de Flota' }));
+  await falla('Operador NO cambia el teléfono de su turno al cerrar', updateDoc(doc(ag, 'registro_turnos', 'op-ag-1'), { estado: 'cerrado', finMs: Date.now(), finServidor: serverTimestamp(), cierreDeclarado: false, dispositivoId: TEL_REV }));
+
+  // quien NO es operador sigue igual: con o sin el campo
+  const entradaIv = (extra) => ({ empleadoId: '1111', empleado: 'Ivette', rol: 'Ventas', email: 'ivette' + DOM, fecha: '2026-12-14', inicioMs: Date.now(), inicioServidor: serverTimestamp(), estado: 'abierto', finMs: null, finServidor: null, cierreDeclarado: false, nota: '', ...(extra || {}) });
+  await pasa('Ivette registra entrada sin teléfono de la empresa (no es operadora)', setDoc(doc(iv, 'registro_turnos', 'ivx-1'), entradaIv()));
+  await pasa('Erika registra entrada sin teléfono de la empresa', setDoc(doc(er, 'registro_turnos', 'erx-1'), { ...entradaIv(), empleadoId: '2222', empleado: 'Erika', rol: 'Compras', email: 'erika' + DOM }));
+}
+
 await env.cleanup();
 console.log('\nRESULTADO: ' + ok + ' pruebas correctas · ' + mal + ' fallidas');
 process.exit(mal ? 1 : 0);

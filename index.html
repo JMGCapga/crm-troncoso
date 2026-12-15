@@ -1745,6 +1745,11 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
         <div id="turnos-resumen"></div>
         <div id="turnos-lista"></div>
       </div>
+      <div class="card" id="card-telefonos">
+        <div class="card-title">📱 Teléfonos de la empresa</div>
+        <div style="font-size:12px;color:var(--suave);margin-bottom:14px;">Francisco, Agustín Lara y Carlos J. Escobar solo pueden entrar al CRM y registrar su turno desde un teléfono autorizado aquí. <b>Para autorizar uno:</b> abre el CRM en ESE teléfono (en el mismo navegador o ícono que usarán los operadores), entra como Director o Gerencia, ve a esta pantalla y toca «Autorizar este teléfono». Si borran los datos del navegador o lo abren en modo privado, el teléfono deja de contar y hay que autorizarlo otra vez.</div>
+        <div id="telefonos-empresa"></div>
+      </div>
     </div>
 
     <div class="panel" id="panel-nomina">
@@ -2140,6 +2145,7 @@ firebase.auth().onAuthStateChanged(function(user) {
   if(!id) { firebase.auth().signOut(); return; }   // una cuenta que no es del personal no entra
   if(leerParamsFondeo()) return;                   // la pantalla de aprobar fondeo no abre el CRM
   if(currentUser && currentPin === id) return;
+  if(esOperadorId(id)) { verificarTelefonoOperador(id); return; }   // los operadores solo entran desde un teléfono de la empresa autorizado
   entrarComo(id);
 });
 
@@ -2159,6 +2165,241 @@ const USERS = {
   '2024':{name:'Taller Ynurrigarro',role:'Mecanico',email:'taller@troncoso-crm.com',pinLen:6}
 };
 const ORDEN_LOGIN = ['1111','2222','3333','4444','5555','5678','9900','2024'];
+
+// ════ TELÉFONOS DE LA EMPRESA — los operadores solo entran (y registran su turno) desde un teléfono autorizado ════
+// Cada teléfono guarda un id al azar (localStorage). Director/Gerencia lo autorizan en Turnos → Teléfonos de la empresa
+// (colección dispositivos_empresa). Las reglas de Firestore además exigen ese id ACTIVO para crear el turno de un operador.
+// Límite honesto: borrar los datos del navegador o abrirlo en modo privado quita el id y el teléfono deja de contar.
+var TEL_CLAVE_LS = 'troncoso_dispositivo_id';
+var OPERADORES_IDS = ['3333', '4444', '5555'];
+var telefonosMapa = {};
+var telefonosError = '';
+var telefonosCargado = false;
+var _telVerificando = false;
+var _telUltimaVerif = 0;
+
+function esOperadorId(id) { return OPERADORES_IDS.indexOf(id) !== -1; }
+function esOperadorTurno() { return esOperadorId(currentPin); }
+
+function telefonoIdNuevo() {
+  var abc = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  var out = 'tel-';
+  var bytes = new Uint8Array(32);
+  var i;
+  if(window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(bytes);
+  else for(i = 0; i < 32; i++) bytes[i] = Math.floor(Math.random() * 256);
+  for(i = 0; i < 32; i++) out += abc.charAt(bytes[i] % abc.length);
+  return out;
+}
+// crear=false: solo lee (un teléfono que nunca se autorizó no tiene id). crear=true: lo crea (solo al autorizar).
+function telefonoIdLocal(crear) {
+  var id = '';
+  try { id = localStorage.getItem(TEL_CLAVE_LS) || ''; } catch(e) { id = ''; }
+  if(id.length >= 16) return id;
+  if(!crear) return '';
+  id = telefonoIdNuevo();
+  try { localStorage.setItem(TEL_CLAVE_LS, id); } catch(e2) { return ''; }
+  return id;
+}
+function telefonoNombre(id) {
+  var t = telefonosMapa[id];
+  if(t && t.nombre) return t.nombre;
+  return telefonosCargado ? 'teléfono no identificado' : 'teléfono de la empresa';
+}
+
+// ── Pantalla que bloquea ──
+function telefonoCerrarBloqueo() {
+  var m = document.getElementById('tel-bloqueo');
+  if(m && m.parentNode) m.parentNode.removeChild(m);
+}
+function telefonoMostrarBloqueo(emoji, titulo, texto, botones) {
+  telefonoCerrarBloqueo();
+  var m = document.createElement('div');
+  m.id = 'tel-bloqueo';
+  m.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:20000;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:16px;';
+  m.innerHTML = '<div style="background:#fff;border-radius:14px;padding:24px;max-width:400px;width:100%;text-align:center;">' +
+    '<div style="font-size:40px;margin-bottom:6px;">' + emoji + '</div>' +
+    '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:24px;letter-spacing:1px;color:#DC2626;">' + titulo + '</div>' +
+    '<div style="font-size:13px;color:#6B6560;margin:10px 0 18px;line-height:1.5;">' + texto + '</div>' +
+    botones + '</div>';
+  document.body.appendChild(m);
+}
+function telefonoMensajeLogin(txt) {
+  var l = document.getElementById('lerr');
+  if(l) l.textContent = txt;
+}
+// El operador entró con su PIN pero este teléfono no es de la empresa: se cierra su sesión y se le explica.
+function telefonoNegar(id) {
+  var u = USERS[id];
+  if(currentUser) logout();
+  else {
+    try { firebase.auth().signOut(); } catch(e) { console.log(e); }
+    volverAQuien();
+  }
+  telefonoMostrarBloqueo('📵', 'ESTE TELÉFONO NO ES DE LA EMPRESA',
+    '<b>' + escHtmlCot(u ? u.name : '') + '</b>, el CRM solo se puede usar desde el teléfono de la empresa. Desde un teléfono personal no se puede entrar ni registrar el turno.<br><br>Si este SÍ es el teléfono de la empresa, avisa a José Manuel o a Viridiana para que lo autoricen.',
+    '<button type="button" class="btn btn-naranja" style="width:100%;" onclick="telefonoCerrarBloqueo()">Entendido</button>');
+}
+function telefonoFalloComprobar(id, e) {
+  var sinReglas = !!(e && e.code === 'permission-denied');
+  telefonoMostrarBloqueo('⚠️', 'NO SE PUDO COMPROBAR EL TELÉFONO',
+    sinReglas ? 'Falta activar el candado de teléfonos en Firebase. Avisa a José Manuel.' : 'Revisa tu señal e inténtalo de nuevo. Sin comprobar el teléfono no se puede entrar.',
+    '<div style="display:flex;gap:8px;"><button type="button" class="btn btn-gris" style="flex:1;" onclick="telefonoSalirBloqueo()">Salir</button>' +
+    '<button type="button" class="btn btn-naranja" style="flex:2;" onclick="telefonoReintentar(\'' + id + '\')">Reintentar</button></div>');
+}
+function telefonoReintentar(id) {
+  telefonoCerrarBloqueo();
+  verificarTelefonoOperador(id);
+}
+function telefonoSalirBloqueo() {
+  telefonoCerrarBloqueo();
+  try { firebase.auth().signOut(); } catch(e) { console.log(e); }
+  volverAQuien();
+}
+
+// ── Candado de entrada: lo llama onAuthStateChanged cuando entra un operador ──
+function verificarTelefonoOperador(id) {
+  if(_telVerificando) return;
+  var tel = telefonoIdLocal(false);
+  if(!tel) { telefonoNegar(id); return; }                  // este teléfono nunca se autorizó
+  if(!db) { telefonoFalloComprobar(id, null); return; }
+  _telVerificando = true;
+  telefonoMensajeLogin('Verificando teléfono…');
+  db.collection('dispositivos_empresa').doc(tel).get().then(function(doc) {
+    _telVerificando = false;
+    telefonoMensajeLogin('');
+    var u = firebase.auth().currentUser;
+    if(!u || idPorCorreo(u.email) !== id) return;          // mientras tanto salió o entró otra persona
+    if(doc.exists && doc.data().activo === true) {
+      _telUltimaVerif = Date.now();
+      telefonoCerrarBloqueo();
+      entrarComo(id);
+    } else {
+      telefonoNegar(id);
+    }
+  }).catch(function(e) {
+    _telVerificando = false;
+    telefonoMensajeLogin('');
+    console.log('Error comprobando el teléfono:', e);
+    telefonoFalloComprobar(id, e);
+  });
+}
+
+// ── Con la app abierta: si revocan el teléfono, el operador sale al volver a la pantalla (máx. cada 2 min) ──
+function telefonoRevisarFondo() {
+  if(document.visibilityState !== 'visible' || !esOperadorTurno() || !db || _telVerificando) return;
+  if(Date.now() - _telUltimaVerif < 120000) return;
+  var quien = currentPin;
+  var tel = telefonoIdLocal(false);
+  _telUltimaVerif = Date.now();
+  if(!tel) { telefonoNegar(quien); return; }
+  db.collection('dispositivos_empresa').doc(tel).get().then(function(doc) {
+    if(currentPin !== quien) return;
+    if(!(doc.exists && doc.data().activo === true)) telefonoNegar(quien);
+  }).catch(function(e) { console.log('Revisión del teléfono (sin señal, no se saca a nadie):', e); });
+}
+document.addEventListener('visibilitychange', telefonoRevisarFondo);
+
+// ── Panel de Dirección (Turnos → Teléfonos de la empresa) ──
+function telefonosCargar() {
+  if(!turnoPuedeVerRegistro() || !db) return;
+  db.collection('dispositivos_empresa').get().then(function(snap) {
+    var mapa = {};
+    snap.forEach(function(d) { mapa[d.id] = d.data(); });
+    telefonosMapa = mapa;
+    telefonosError = '';
+    telefonosCargado = true;
+    telefonosPintar();
+    if(turnosVista.length) turnosPintar();               // para que las observaciones muestren el nombre del teléfono
+  }).catch(function(e) {
+    console.log('Error cargando teléfonos de la empresa:', e);
+    telefonosError = (e && e.code === 'permission-denied') ? 'faltan publicar las reglas de Firebase' : 'revisa tu internet';
+    telefonosPintar();
+  });
+}
+function telefonosPintar() {
+  var el = document.getElementById('telefonos-empresa');
+  if(!el) return;
+  if(!turnoPuedeVerRegistro()) { el.innerHTML = ''; return; }
+  var miId = telefonoIdLocal(false);
+  var mio = miId ? telefonosMapa[miId] : null;
+  var ids = Object.keys(telefonosMapa);
+  var activos = ids.filter(function(k) { return telefonosMapa[k].activo === true; }).length;
+  var caja = 'border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px;';
+  var html = '';
+  if(telefonosError) {
+    html += '<div style="' + caja + 'background:#FEE2E2;color:#991B1B;font-weight:600;">⚠️ No se pudo cargar la lista: ' + escHtmlCot(telefonosError) + '.</div>';
+  } else if(!telefonosCargado) {
+    html += '<div style="padding:8px 0;color:var(--suave);font-size:13px;">Cargando…</div>';
+  } else {
+    if(!activos) html += '<div style="' + caja + 'background:#FEE2E2;color:#991B1B;font-weight:700;">⚠️ No hay ningún teléfono autorizado: los operadores NO pueden entrar al CRM. Autoriza el de la empresa.</div>';
+    // este teléfono
+    if(mio && mio.activo === true) {
+      html += '<div style="' + caja + 'background:#DCFCE7;color:#166534;font-weight:700;">✅ Este teléfono está autorizado como «' + escHtmlCot(mio.nombre) + '».</div>';
+    } else if(mio) {
+      html += '<div style="' + caja + 'background:#FEF3C7;color:#92400E;font-weight:700;">⚪ Este teléfono estaba autorizado como «' + escHtmlCot(mio.nombre) + '» pero está revocado. ' +
+        '<button type="button" class="btn btn-naranja" style="padding:6px 12px;margin-left:6px;" onclick="telefonoCambiarEstado(\'' + miId + '\', true)">Reactivar</button></div>';
+    } else {
+      html += '<div style="' + caja + 'background:#F5F2EE;"><div style="font-weight:700;margin-bottom:8px;">Este teléfono NO está autorizado.</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;"><input type="text" id="telefonos-nombre" maxlength="40" placeholder="Nombre (ej. Teléfono Flota 1)" style="flex:1;min-width:180px;padding:9px 10px;border:1.5px solid var(--borde);border-radius:8px;font-size:13px;">' +
+        '<button type="button" class="btn btn-naranja" style="padding:9px 14px;" onclick="telefonoAutorizarEste()">✅ Autorizar este teléfono</button></div></div>';
+    }
+    // lista
+    if(ids.length) {
+      ids.sort(function(a, b) { return (turnoMs(telefonosMapa[b].autorizadoEl) || telefonosMapa[b].autorizadoMs || 0) - (turnoMs(telefonosMapa[a].autorizadoEl) || telefonosMapa[a].autorizadoMs || 0); });
+      html += '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--suave);margin:4px 0 6px;">Teléfonos registrados</div>';
+      ids.forEach(function(k) {
+        var t = telefonosMapa[k];
+        var ms = turnoMs(t.autorizadoEl) || t.autorizadoMs || 0;
+        var cuando = ms ? turnoFecha(turnoFechaISO(ms)) + ' ' + turnoHora(ms) : '';
+        var activo = t.activo === true;
+        html += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #F0EDE8;padding:8px 2px;">' +
+          '<div style="flex:1;min-width:160px;"><div style="font-size:13px;font-weight:700;">' + escHtmlCot(t.nombre || '') + (k === miId ? ' <span style="font-weight:400;color:var(--suave);">· este teléfono</span>' : '') + '</div>' +
+          '<div style="font-size:11px;color:var(--suave);">Autorizó ' + escHtmlCot(t.autorizadoPor || '') + (cuando ? ' · ' + cuando : '') + (!activo && t.revocadoPor ? ' · revocó ' + escHtmlCot(t.revocadoPor) : '') + '</div></div>' +
+          '<div style="font-size:12px;font-weight:700;color:' + (activo ? '#16A34A' : '#DC2626') + ';">' + (activo ? '🟢 Activo' : '🔴 Revocado') + '</div>' +
+          '<button type="button" class="btn btn-gris" style="padding:6px 12px;" onclick="telefonoCambiarEstado(\'' + k + '\', ' + (activo ? 'false' : 'true') + ')">' + (activo ? 'Revocar' : 'Reactivar') + '</button></div>';
+      });
+    }
+  }
+  el.innerHTML = html;
+}
+function telefonoAutorizarEste() {
+  if(!turnoPuedeVerRegistro() || !db) return;
+  var inp = document.getElementById('telefonos-nombre');
+  var nombre = (inp ? inp.value : '').replace(/\s+/g, ' ').trim();
+  if(!nombre) { showToast('⚠️ Ponle un nombre al teléfono (ej. "Teléfono Flota 1")'); return; }
+  if(nombre.length > 40) { showToast('⚠️ El nombre es muy largo (máximo 40 letras)'); return; }
+  var id = telefonoIdLocal(true);
+  if(!id) { showToast('⚠️ Este navegador no deja guardar datos (¿modo privado?). Ábrelo en una ventana normal.'); return; }
+  if(telefonosMapa[id]) { showToast('Este teléfono ya está registrado'); telefonosPintar(); return; }
+  db.collection('dispositivos_empresa').doc(id).set({
+    nombre: nombre, activo: true,
+    autorizadoPor: currentUser.name, autorizadoEmail: currentUser.email,
+    autorizadoEl: firebase.firestore.FieldValue.serverTimestamp(), autorizadoMs: Date.now(),
+    agente: String(navigator.userAgent || '').slice(0, 120)
+  }).then(function() {
+    showToast('✅ Teléfono autorizado: ' + nombre);
+    telefonosCargar();
+  }).catch(function(e) {
+    console.log('Error autorizando el teléfono:', e);
+    showToast(e && e.code === 'permission-denied' ? '⚠️ No se pudo autorizar: faltan publicar las reglas de Firebase.' : '⚠️ No se pudo autorizar. Revisa tu internet e intenta de nuevo.');
+  });
+}
+function telefonoCambiarEstado(id, activo) {
+  if(!turnoPuedeVerRegistro() || !db) return;
+  var t = telefonosMapa[id];
+  if(!t) return;
+  if(!activo && !confirm('¿Revocar «' + t.nombre + '»?\n\nLos operadores ya no podrán entrar ni registrar su turno desde ese teléfono.')) return;
+  var cambios = { activo: activo };
+  if(!activo) { cambios.revocadoPor = currentUser.name; cambios.revocadoEl = firebase.firestore.FieldValue.serverTimestamp(); }
+  db.collection('dispositivos_empresa').doc(id).update(cambios).then(function() {
+    showToast(activo ? '✅ Teléfono reactivado' : '🚫 Teléfono revocado');
+    telefonosCargar();
+  }).catch(function(e) {
+    console.log('Error cambiando el estado del teléfono:', e);
+    showToast('⚠️ No se pudo guardar el cambio. Revisa tu internet e intenta de nuevo.');
+  });
+}
 
 const RAZONES = {
   JMG: { nombre: 'José Manuel Garín', rfc: 'GACM860923FB3' },
@@ -17503,7 +17744,8 @@ function turnoModal(html) {
 }
 function turnoMostrarError(e, accion) {
   console.log('Error de turno (' + accion + '):', e);
-  if(e && e.code === 'permission-denied') showToast('⚠️ No se pudo ' + accion + ': el registro de turnos aún no está activado en Firebase. Avisa al Director.');
+  if(e && e.code === 'permission-denied' && esOperadorTurno()) showToast('⚠️ No se pudo ' + accion + ': este teléfono no está autorizado como teléfono de la empresa. Avisa a José Manuel o a Viridiana.');
+  else if(e && e.code === 'permission-denied') showToast('⚠️ No se pudo ' + accion + ': el registro de turnos aún no está activado en Firebase. Avisa al Director.');
   else showToast('⚠️ No se pudo ' + accion + '. Revisa tu internet e intenta de nuevo.');
 }
 
@@ -17593,6 +17835,7 @@ function turnoIniciar(motivo) {
     fecha: fechaISOLocal(), inicioMs: ahora, inicioServidor: firebase.firestore.FieldValue.serverTimestamp(),
     estado: 'abierto', finMs: null, finServidor: null, cierreDeclarado: false, nota: (typeof motivo === 'string' ? motivo : '')
   };
+  if(esOperadorTurno()) datos.dispositivoId = telefonoIdLocal(false);   // las reglas exigen que sea un teléfono de la empresa activo
   var ref = db.collection('registro_turnos').doc();
   turnoEnCurso = true; turnoPintarChip();
   // Sin internet el guardado queda en espera: se avisa para que no lo repitan (se duplicaría la entrada)
@@ -17742,6 +17985,7 @@ function iniciarTurnos() {
     TURNO_EMPLEADOS.forEach(function(id) { op += '<option value="' + escHtmlCot(USERS[id].email) + '">' + escHtmlCot(USERS[id].name) + '</option>'; });
     sel.innerHTML = op;
   }
+  telefonosCargar();
   turnosBuscar();
 }
 
@@ -17757,7 +18001,7 @@ function turnoNormalizar(id, x) {
     fecha: x.fecha || '', inicio: inicioSrv || x.inicioMs || null,
     fin: abierto ? null : (declarado ? x.finMs : (finSrv || x.finMs)),
     abierto: abierto, declarado: declarado, registradoEn: declarado ? finSrv : null,
-    nota: x.nota || '',
+    nota: x.nota || '', dispositivo: x.dispositivoId || '',
     desfase: (inicioSrv && x.inicioMs) ? Math.round(Math.abs(inicioSrv - x.inicioMs) / 60000) : 0   // minutos de diferencia entre el celular y el servidor
   };
 }
@@ -17801,6 +18045,7 @@ function turnoObs(f) {
   var o = [];
   if(f.declarado && f.registradoEn) o.push('registrada el ' + turnoFecha(turnoFechaISO(f.registradoEn)) + ' a las ' + turnoHora(f.registradoEn));
   if(f.nota) o.push(f.nota);
+  if(f.dispositivo) o.push('entrada desde: ' + telefonoNombre(f.dispositivo));
   if(f.desfase > 5) o.push('el reloj del celular difería ' + f.desfase + ' min del servidor');
   return o.join(' · ');
 }
