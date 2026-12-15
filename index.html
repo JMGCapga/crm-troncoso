@@ -277,6 +277,7 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
     <div class="sync-badge"><div class="sync-dot" id="syncdot"></div><span id="syncstat">Conectando...</span></div>
     <div class="hdr-user" id="hdr-user"></div>
     <button class="hdr-out turno-chip" id="turno-chip" onclick="turnoToqueChip()" style="display:none"></button>
+    <button class="hdr-out" id="wsp-btn-modo" onclick="wspElegirModo()" title="Cómo abrir WhatsApp en esta computadora" aria-label="Cómo abrir WhatsApp en esta computadora">💬</button>
     <button class="hdr-out" onclick="abrirCambiarPin()" title="Cambiar mi PIN" aria-label="Cambiar mi PIN">🔑</button>
     <button class="hdr-out" onclick="intentarSalir()">Salir</button>
   </div>
@@ -1346,6 +1347,7 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
       <div class="card">
         <div class="card-title">📦 Inventario</div>
         <button type="button" class="btn btn-naranja" id="inv-btn-nuevo" style="display:none;width:100%;margin-bottom:10px;" onclick="abrirNuevoProducto()">➕ Nuevo Producto</button>
+        <button type="button" class="btn btn-gris" id="inv-btn-precios-masivo" style="display:none;width:100%;margin-bottom:10px;" onclick="abrirPreciosMasivo()">💲 Capturar precios en bloque (Excel)</button>
         <button type="button" class="btn btn-gris" id="inv-btn-shopify" style="display:none;width:100%;margin-bottom:10px;" onclick="abrirSyncShopify()">🛒 Shopify: precios y existencias</button>
         <div class="search-wrap">
           <span class="ico">🔍</span>
@@ -2458,7 +2460,7 @@ function valoracionPorWhatsApp(conEncuesta) {
   var tel = String(p.telefono || '').replace(/[^0-9]/g, '');
   if(!tel) { showToast('⚠️ La nota no tiene teléfono'); return; }
   var num = tel.indexOf('52') === 0 ? tel : '52' + tel;
-  window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(mensajeValoracionWA()), '_blank');
+  wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(mensajeValoracionWA()));
   if(p._docId) marcarValoracionPedida(p._docId, via);
 }
 
@@ -2526,7 +2528,7 @@ function enviarEncuestaPostEntrega(pedido) {
   var tel1 = (pedido.telefono || '').replace(/[^0-9]/g,'');
   if(tel1) {
     var num1 = tel1.indexOf('52') === 0 ? tel1 : '52' + tel1;
-    window.open('https://wa.me/' + num1 + '?text=' + encodeURIComponent(msg), '_blank');
+    wspAbrir('https://wa.me/' + num1 + '?text=' + encodeURIComponent(msg));
   }
 
   if(pedido.cotizacionId && db) {
@@ -2537,7 +2539,7 @@ function enviarEncuestaPostEntrega(pedido) {
       if(telCot && telCot !== tel1) {
         setTimeout(function(){
           var num2 = telCot.indexOf('52') === 0 ? telCot : '52' + telCot;
-          window.open('https://wa.me/' + num2 + '?text=' + encodeURIComponent(msg), '_blank');
+          wspAbrir('https://wa.me/' + num2 + '?text=' + encodeURIComponent(msg), true);
         }, 1500);
       }
     }).catch(function(e){ console.log('Error buscando cotización original:', e); });
@@ -2568,7 +2570,7 @@ function mostrarBtnEnviarCotizacionWA(cot) {
       var msg = mensajeCotizacionWA(cot);
       var tel = String(cot.clienteTel).replace(/\D/g,'');
       var num = tel.indexOf('52') === 0 ? tel : '52' + tel;
-      window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(msg));
+      wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(msg));
       container.remove();
     };
     container.appendChild(btn);
@@ -3144,7 +3146,7 @@ async function compartirDatosPago(rsCodigo, folio, clienteNombre, clienteTel, mo
   var tel = (clienteTel || '').replace(/[^0-9]/g, '');
   var num = tel ? (tel.indexOf('52') === 0 ? tel : '52' + tel) : '';
   var url = num ? ('https://wa.me/' + num + '?text=' + encodeURIComponent(msg)) : ('https://api.whatsapp.com/send?text=' + encodeURIComponent(msg));
-  window.open(url, '_blank');
+  wspAbrir(url);
 }
 
 function cargarTerminales(cb) {
@@ -3254,6 +3256,8 @@ function iniciarInventario() {
   renderInventarioLista();
   var btnNuevo = document.getElementById('inv-btn-nuevo');
   if(btnNuevo) btnNuevo.style.display = puedeAgregarProducto() ? '' : 'none';
+  var btnPreciosMasivo = document.getElementById('inv-btn-precios-masivo');
+  if(btnPreciosMasivo) btnPreciosMasivo.style.display = puedeEditarPrecio() ? '' : 'none';
   var btnShop = document.getElementById('inv-btn-shopify');
   if(btnShop) btnShop.style.display = puedeDevolverSaldoFavor() ? '' : 'none';
   var panelPermisos = document.getElementById('inv-permisos-panel');
@@ -3398,6 +3402,331 @@ function guardarPrecioRapido(clave, input) {
     input.disabled = false;
     input.value = anterior > 0 ? anterior : '';
     showToast('⚠️ No se pudo guardar el precio. Revisa tu internet e intenta de nuevo.');
+  });
+}
+
+// ════ Captura de precios en bloque — se llena en Excel y se pega aquí ════
+// 1) "Bajar lista" trae el catálogo en CSV (CLAVE … PRECIO NUEVO).  2) Se llena PRECIO NUEVO en Excel.
+// 3) Se copian las filas y se pegan aquí.  4) "Revisar" NO guarda nada: muestra errores y alertas.  5) "Guardar".
+// Solo cambia el precio (deja precio anterior, quién y cuándo). Con la sincronización a Shopify encendida no deja
+// guardar más de PM_MAX_CON_SHOPIFY cambios de golpe: cada uno se publicaría uno por uno en la tienda en línea.
+// OJO: las claves NO son todas de 6 dígitos (las Truper son de 5): se valida cada una contra el catálogo.
+var PM_MAX_CON_SHOPIFY = 25;
+var PM_LOTE = 400;
+var pmEstado = { revisado: false, guardando: false, cambios: [], hayBruscas: false };
+
+function pmEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; });
+}
+function pmPrecioActual(p) {
+  var n = parseFloat(p && p.precio);
+  return n > 0 ? n : 0;
+}
+function pmChip(color, fondo, texto) {
+  return '<span style="background:' + fondo + ';color:' + color + ';border-radius:20px;padding:4px 10px;font-size:11px;font-weight:700;">' + pmEsc(texto) + '</span>';
+}
+
+// Parte una línea respetando comillas ("a,b" y "" dentro de un campo), sirve para tab, ; y ,
+function pmDividirLinea(linea, delim) {
+  var campos = [], actual = '', enComillas = false;
+  for(var i = 0; i < linea.length; i++) {
+    var ch = linea.charAt(i);
+    if(ch === '"') {
+      if(enComillas && linea.charAt(i + 1) === '"') { actual += '"'; i++; }
+      else enComillas = !enComillas;
+    } else if(ch === delim && !enComillas) { campos.push(actual); actual = ''; }
+    else actual += ch;
+  }
+  campos.push(actual);
+  return campos;
+}
+
+// "1,250.50" · "$ 1250" · "89,5" → número. Vacío no es error: significa "este todavía no tiene precio".
+function pmParsearPrecio(crudo) {
+  var t = String(crudo == null ? '' : crudo).replace(/[$\s ]/g, '');
+  if(t === '') return { vacio: true };
+  if(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) t = t.replace(/,/g, '');
+  else if(/^\d+,\d{1,2}$/.test(t)) t = t.replace(',', '.');
+  if(!/^\d+(\.\d+)?$/.test(t)) return { error: 'precio no válido' };
+  var n = redondearCentavos(parseFloat(t));
+  if(!(n > 0)) return { error: 'el precio debe ser mayor a 0' };
+  if(n > 1000000) return { error: 'precio fuera de rango' };
+  return { valor: n };
+}
+
+function pmParsear(texto) {
+  var res = { filas: [], errores: [], sinPrecio: 0, ignoradas: 0, duplicadas: 0, leidas: 0 };
+  var delim = texto.indexOf('\t') !== -1 ? '\t' : (texto.indexOf(';') !== -1 ? ';' : ',');
+  var colPrecio = -1;   // si viene el encabezado "PRECIO NUEVO", esa es la columna; si no, la última
+  var porClave = Object.create(null);
+  texto.split(/\r\n|\r|\n/).forEach(function(linea, n) {
+    if(linea.replace(/[\t ;,]/g, '') === '') return;
+    var campos = pmDividirLinea(linea, delim).map(function(c){ return c.trim(); });
+    var ix = -1;
+    for(var k = 0; k < campos.length; k++) { if(productosIndex[campos[k]]) { ix = k; break; } }
+    if(ix === -1) {
+      for(var j = 0; j < campos.length; j++) { if(/^precio\s*nuevo$/i.test(campos[j])) colPrecio = j; }
+      if(/^\d+$/.test(campos[0] || '')) {
+        res.leidas++;
+        res.errores.push({ linea: n + 1, clave: campos[0], motivo: 'esa clave no existe en el catálogo' });
+      } else res.ignoradas++;   // encabezados u otro texto
+      return;
+    }
+    res.leidas++;
+    var clave = campos[ix];
+    var crudo;
+    if(colPrecio !== -1) crudo = colPrecio < campos.length ? campos[colPrecio] : '';
+    else crudo = campos.length - 1 > ix ? campos[campos.length - 1] : '';
+    var pr = pmParsearPrecio(crudo);
+    if(pr.vacio) { res.sinPrecio++; return; }
+    if(pr.error) { res.errores.push({ linea: n + 1, clave: clave, motivo: pr.error + ' ("' + crudo + '")' }); return; }
+    if(porClave[clave]) res.duplicadas++;   // si la clave viene dos veces, vale la última
+    porClave[clave] = { linea: n + 1, clave: clave, nuevo: pr.valor };
+  });
+  Object.keys(porClave).forEach(function(c){ res.filas.push(porClave[c]); });
+  res.filas.sort(function(a, b){ return a.linea - b.linea; });
+  return res;
+}
+
+function pmFilaHTML(f, conAntes) {
+  var p = productosIndex[f.clave] || {};
+  return '<div style="padding:5px 0;border-bottom:1px solid #F0EDE8;font-size:11px;">' +
+    '<b>' + pmEsc(f.clave) + '</b> · ' + pmEsc((p.descripcion || '').slice(0, 60)) +
+    (conAntes ? '<br>' + (f.anterior > 0 ? fmtMoney(f.anterior) + ' → ' : 'sin precio → ') + '<b>' + fmtMoney(f.nuevo) + '</b>' : '') +
+    '</div>';
+}
+
+function pmBloquear(si) {
+  ['pm-revisar', 'pm-guardar', 'pm-bajar'].forEach(function(id){
+    var b = document.getElementById(id);
+    if(b) b.disabled = si || (id === 'pm-guardar' && !(pmEstado.revisado && pmEstado.cambios.length));
+  });
+  var ta = document.getElementById('pm-texto');
+  if(ta) ta.readOnly = si;
+}
+function pmAviso(html, color) {
+  var a = document.getElementById('pm-aviso');
+  if(!a) return;
+  a.style.display = html ? 'block' : 'none';
+  a.style.color = color || '#1A1A1A';
+  a.innerHTML = html || '';
+}
+
+function abrirPreciosMasivo() {
+  if(!puedeEditarPrecio()) { showToast('⚠️ Sin permisos para poner precios'); return; }
+  var existente = document.getElementById('modal-precios-masivo');
+  if(existente) existente.remove();
+  pmEstado = { revisado: false, guardando: false, cambios: [], hayBruscas: false };
+  var modal = document.createElement('div');
+  modal.id = 'modal-precios-masivo';
+  modal.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.7);display:flex;align-items:flex-start;justify-content:center;padding:16px;overflow-y:auto;';
+  modal.innerHTML =
+    '<div style="background:#fff;border-radius:14px;padding:20px;max-width:640px;width:100%;">' +
+      '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:22px;letter-spacing:1px;margin-bottom:6px;">💲 CAPTURA DE PRECIOS EN BLOQUE</div>' +
+      '<div style="font-size:12px;color:#6B6560;margin-bottom:10px;line-height:1.5;">' +
+        '<b>1.</b> Baja la lista y ábrela en Excel. <b>2.</b> Llena la columna <b>PRECIO NUEVO</b> (puedes dejar vacíos los que no vas a tocar). ' +
+        '<b>3.</b> Copia las filas y pégalas abajo (también sirven solo dos columnas: CLAVE y PRECIO). <b>4.</b> Toca <b>Revisar</b>: no guarda nada, te muestra errores y alertas. <b>5.</b> Si todo está bien, <b>Guardar</b>.' +
+      '</div>' +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">' +
+        '<button type="button" class="btn btn-gris" id="pm-bajar" onclick="preciosMasivoBajarLista()" style="font-size:12px;padding:8px 14px;">⬇️ Bajar lista (CSV)</button>' +
+        '<label style="font-size:12px;display:flex;align-items:center;gap:5px;"><input type="checkbox" id="pm-solo-sin-precio" checked style="width:auto;"> Solo los que no tienen precio</label>' +
+      '</div>' +
+      '<textarea id="pm-texto" oninput="preciosMasivoInvalidar()" placeholder="Pega aquí las filas copiadas de Excel…" style="width:100%;height:150px;border:1.5px solid var(--borde);border-radius:10px;padding:10px;font-size:12px;font-family:monospace;box-sizing:border-box;"></textarea>' +
+      '<div style="display:flex;gap:8px;margin-top:10px;">' +
+        '<button type="button" class="btn btn-naranja" id="pm-revisar" style="flex:1;" onclick="preciosMasivoRevisar()">🔎 Revisar</button>' +
+        '<button type="button" class="btn btn-verde" id="pm-guardar" style="flex:1;" disabled onclick="preciosMasivoGuardar()">💾 Guardar</button>' +
+        '<button type="button" class="btn btn-gris" style="flex:0 0 auto;" onclick="preciosMasivoCerrar()">Cerrar</button>' +
+      '</div>' +
+      '<div id="pm-aviso" style="display:none;margin-top:10px;padding:10px;border-radius:8px;background:#F8F6F2;font-size:12px;font-weight:700;line-height:1.5;"></div>' +
+      '<div id="pm-resultado"></div>' +
+    '</div>';
+  document.body.appendChild(modal);
+}
+
+function preciosMasivoCerrar() {
+  if(pmEstado.guardando) { showToast('⏳ Espera: se están guardando los precios'); return; }
+  var m = document.getElementById('modal-precios-masivo');
+  if(m) m.remove();
+}
+
+// Si cambia el texto, la revisión anterior ya no vale
+function preciosMasivoInvalidar() {
+  if(pmEstado.guardando) return;
+  pmEstado.revisado = false;
+  pmEstado.cambios = [];
+  var g = document.getElementById('pm-guardar');
+  if(g) { g.disabled = true; g.textContent = '💾 Guardar'; }
+  var r = document.getElementById('pm-resultado');
+  if(r) r.innerHTML = '';
+  pmAviso('');
+}
+
+function preciosMasivoBajarLista() {
+  var chk = document.getElementById('pm-solo-sin-precio');
+  var soloSin = !chk || chk.checked;
+  var lista = productos.filter(function(p){ return p.activo !== false && (!soloSin || !(pmPrecioActual(p) > 0)); })
+    .sort(function(a, b){ return String(a.familia || '').localeCompare(String(b.familia || '')) || (Number(a.clave) - Number(b.clave)); });
+  if(!lista.length) { showToast('✅ No hay productos ' + (soloSin ? 'sin precio' : 'en el catálogo')); return; }
+  function celda(v) {
+    var t = String(v == null ? '' : v);
+    if(/^[=+\-@]/.test(t)) t = "'" + t;   // que Excel no lo tome como fórmula
+    return '"' + t.replace(/"/g, '""') + '"';
+  }
+  var filas = ['CLAVE,DESCRIPCIÓN,FAMILIA,MARCA,PRECIO ACTUAL,PRECIO NUEVO'];
+  lista.forEach(function(p){
+    var act = pmPrecioActual(p);
+    filas.push([celda(p.clave), celda(p.descripcion), celda(p.familia), celda(p.marca), celda(act > 0 ? act : ''), celda('')].join(','));
+  });
+  var blob = new Blob(['﻿' + filas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = 'lista_precios_' + fechaISOLocal() + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+  showToast('⬇️ ' + lista.length + ' productos en la lista');
+}
+
+function preciosMasivoRevisar() {
+  if(!puedeEditarPrecio()) { showToast('⚠️ Sin permisos para poner precios'); return; }
+  if(pmEstado.guardando) return;
+  var ta = document.getElementById('pm-texto');
+  var texto = ta ? ta.value : '';
+  if(!texto.trim()) { showToast('⚠️ Pega primero las filas copiadas de Excel'); return; }
+  var res = pmParsear(texto);
+  var cambios = [], sinCambio = 0, nuevos = 0, bruscas = [], volumen = [];
+  res.filas.forEach(function(f) {
+    var p = productosIndex[f.clave];
+    var anterior = pmPrecioActual(p);
+    if(f.nuevo === anterior) { sinCambio++; return; }
+    var item = { linea: f.linea, clave: f.clave, anterior: anterior, nuevo: f.nuevo };
+    cambios.push(item);
+    if(anterior === 0) nuevos++;
+    else if(f.nuevo > anterior * 2 || f.nuevo < anterior / 2) bruscas.push(item);
+    var pv = precioVolumenCache[f.clave];
+    if(pv && pv.escalas && pv.escalas.length) volumen.push(item);
+  });
+  pmEstado = { revisado: true, guardando: false, cambios: cambios, hayBruscas: bruscas.length > 0 };
+
+  var h = '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 6px;">' +
+    pmChip('#15803D', '#DCFCE7', nuevos + ' precios nuevos') +
+    pmChip('#1D4ED8', '#DBEAFE', (cambios.length - nuevos) + ' cambian de precio') +
+    pmChip('#6B6560', '#F0EDE8', sinCambio + ' sin cambio') +
+    pmChip('#B45309', '#FEF3C7', res.sinPrecio + ' sin precio capturado') +
+    (res.errores.length ? pmChip('#B91C1C', '#FEE2E2', res.errores.length + ' con error (no se guardan)') : '') +
+    '</div>';
+  if(res.duplicadas) h += '<div style="font-size:11px;color:#B45309;margin-bottom:6px;">⚠️ ' + res.duplicadas + ' clave(s) venían repetidas: se tomó la última.</div>';
+
+  if(res.errores.length) {
+    h += '<div style="margin-top:8px;padding:10px;background:#FEF2F2;border:1.5px solid #FCA5A5;border-radius:8px;"><div style="font-size:12px;font-weight:700;color:#B91C1C;margin-bottom:4px;">❌ No se guardan (corrígelos y vuelve a pegar si los quieres)</div>';
+    res.errores.slice(0, 25).forEach(function(e) {
+      h += '<div style="font-size:11px;padding:3px 0;">Línea ' + e.linea + ' · <b>' + pmEsc(e.clave) + '</b> — ' + pmEsc(e.motivo) + '</div>';
+    });
+    if(res.errores.length > 25) h += '<div style="font-size:11px;color:#6B6560;">… y ' + (res.errores.length - 25) + ' más</div>';
+    h += '</div>';
+  }
+  if(bruscas.length) {
+    h += '<div style="margin-top:8px;padding:10px;background:#FFFBEB;border:1.5px solid #FCD34D;border-radius:8px;"><div style="font-size:12px;font-weight:700;color:#B45309;margin-bottom:4px;">⚠️ Cambios bruscos (más del doble o menos de la mitad) — revísalos</div>';
+    bruscas.slice(0, 25).forEach(function(f){ h += pmFilaHTML(f, true); });
+    if(bruscas.length > 25) h += '<div style="font-size:11px;color:#6B6560;">… y ' + (bruscas.length - 25) + ' más</div>';
+    h += '<label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;margin-top:8px;"><input type="checkbox" id="pm-confirmo" style="width:auto;"> Ya revisé estos cambios bruscos</label></div>';
+  }
+  if(volumen.length) {
+    h += '<div style="margin-top:8px;padding:10px;background:#EFF6FF;border:1.5px solid #93C5FD;border-radius:8px;"><div style="font-size:12px;font-weight:700;color:#1D4ED8;margin-bottom:4px;">ℹ️ Estos productos tienen escalas de precio por volumen: al vender manda su tabla de escalas, no este precio</div>';
+    volumen.slice(0, 15).forEach(function(f){ h += pmFilaHTML(f, false); });
+    if(volumen.length > 15) h += '<div style="font-size:11px;color:#6B6560;">… y ' + (volumen.length - 15) + ' más</div>';
+    h += '</div>';
+  }
+  if(cambios.length) {
+    h += '<div style="margin-top:8px;"><div style="font-size:12px;font-weight:700;margin-bottom:2px;">Así se van a guardar (primeros 8)</div>';
+    cambios.slice(0, 8).forEach(function(f){ h += pmFilaHTML(f, true); });
+    h += '</div>';
+  } else {
+    h += '<div style="margin-top:10px;padding:10px;background:#F8F6F2;border-radius:8px;font-size:12px;font-weight:700;">No hay precios nuevos ni cambios que guardar.</div>';
+  }
+  var r = document.getElementById('pm-resultado');
+  if(r) r.innerHTML = h;
+  var g = document.getElementById('pm-guardar');
+  if(g) { g.disabled = !cambios.length; g.textContent = cambios.length ? '💾 Guardar ' + cambios.length + ' precios' : '💾 Guardar'; }
+  pmAviso('');
+}
+
+// ¿Está encendida la sincronización de precios a Shopify? (cada cambio se publicaría en la tienda en línea)
+function pmShopifyEncendido() {
+  return db.collection('config_integraciones').doc('general').get().then(function(d) {
+    var c = (d.exists && d.data().shopifySync) || {};
+    return !!(c.activo && c.precios !== false);
+  });
+}
+
+function preciosMasivoGuardar() {
+  if(pmEstado.guardando) return;
+  if(!puedeEditarPrecio()) { showToast('⚠️ Sin permisos para poner precios'); return; }
+  if(!db) { showToast('⚠️ Sin conexión'); return; }
+  if(!pmEstado.revisado || !pmEstado.cambios.length) { showToast('⚠️ Primero toca "Revisar"'); return; }
+  var conf = document.getElementById('pm-confirmo');
+  if(pmEstado.hayBruscas && !(conf && conf.checked)) { showToast('⚠️ Marca que ya revisaste los cambios bruscos'); return; }
+  var lista = pmEstado.cambios.slice();
+  pmEstado.guardando = true;
+  pmBloquear(true);
+  pmAviso('⏳ Comprobando…', '#6B6560');
+  function liberar() { pmEstado.guardando = false; pmBloquear(false); }
+  var chequeo = lista.length > PM_MAX_CON_SHOPIFY ? pmShopifyEncendido() : Promise.resolve(false);
+  chequeo.then(function(encendido) {
+    if(encendido) {
+      liberar();
+      pmAviso('🛒 La sincronización con Shopify está ENCENDIDA. Guardar ' + lista.length + ' precios de golpe los publicaría uno por uno en la tienda en línea. ' +
+        'Pídele a Viridiana o a José Manuel que la apaguen (Inventario → 🛒 Shopify), guarda aquí tus precios y, al terminar, que la enciendan y usen "Revisar" y "Aplicar".', '#B91C1C');
+      return;
+    }
+    if(!confirm('¿Guardar ' + lista.length + ' precios?\n\nCada producto conserva su precio anterior y queda tu nombre y la fecha.')) { liberar(); pmAviso(''); return; }
+    pmGuardarLote(lista, 0, 0);
+  }).catch(function(e) {
+    console.log('Error comprobando Shopify:', e);
+    liberar();
+    pmAviso('⚠️ No pude comprobar si Shopify está encendido, así que no guardé nada. Revisa tu internet e intenta de nuevo.', '#B91C1C');
+  });
+}
+
+function pmGuardarLote(lista, desde, guardados) {
+  if(desde >= lista.length) {
+    pmEstado = { revisado: false, guardando: false, cambios: [], hayBruscas: false };
+    var ta = document.getElementById('pm-texto');
+    if(ta) { ta.value = ''; ta.readOnly = false; }
+    var r = document.getElementById('pm-resultado');
+    if(r) r.innerHTML = '';
+    var g = document.getElementById('pm-guardar');
+    if(g) { g.disabled = true; g.textContent = '💾 Guardar'; }
+    ['pm-revisar', 'pm-bajar'].forEach(function(id){ var b = document.getElementById(id); if(b) b.disabled = false; });
+    pmAviso('✅ Listo: ' + guardados + ' precios guardados. Si apagaste la sincronización con Shopify, ahora enciéndela y usa "Revisar" antes de "Aplicar".', '#15803D');
+    showToast('✅ ' + guardados + ' precios guardados');
+    renderInventarioLista();
+    return;
+  }
+  var lote = lista.slice(desde, desde + PM_LOTE);
+  var batch = db.batch();
+  var ahora = Date.now();
+  var quien = currentUser ? currentUser.name : 'Desconocido';
+  var aplicados = [];
+  lote.forEach(function(f) {
+    var p = productosIndex[f.clave];
+    if(!p) return;
+    var cambios = { precio: f.nuevo, precioAnterior: pmPrecioActual(p), precioActualizadoPor: quien, precioActualizadoEl: ahora };
+    batch.update(db.collection('productos').doc(f.clave), cambios);
+    aplicados.push({ p: p, cambios: cambios });
+  });
+  pmAviso('⏳ Guardando ' + Math.min(desde + lote.length, lista.length) + ' de ' + lista.length + '…', '#6B6560');
+  batch.commit().then(function() {
+    aplicados.forEach(function(a){ Object.assign(a.p, a.cambios); });
+    pmGuardarLote(lista, desde + PM_LOTE, guardados + aplicados.length);
+  }).catch(function(e) {
+    console.log('Error guardando precios en bloque:', e);
+    pmEstado.guardando = false;
+    pmBloquear(false);
+    renderInventarioLista();
+    pmAviso('⚠️ Se guardaron ' + guardados + ' de ' + lista.length + ' y se detuvo (revisa tu internet). Vuelve a pegar la misma lista y toca Revisar: los que ya quedaron salen como "sin cambio" y solo se guardan los que faltan.', '#B91C1C');
   });
 }
 
@@ -4674,7 +5003,7 @@ function whatsappCliente() {
   const tel = clienteSeleccionado.telefono.replace(/[^0-9]/g,'');
   if(!tel) { showToast('Este cliente no tiene teléfono registrado'); return; }
   const num = tel.startsWith('52') ? tel : '52' + tel;
-  window.open('https://wa.me/' + num + '?text=Hola%20' + encodeURIComponent(clienteSeleccionado.nombre) + '%2C%20somos%20Materiales%20Troncoso.%20%C2%BFComo%20podemos%20ayudarle%3F', '_blank');
+  wspAbrir('https://wa.me/' + num + '?text=Hola%20' + encodeURIComponent(clienteSeleccionado.nombre) + '%2C%20somos%20Materiales%20Troncoso.%20%C2%BFComo%20podemos%20ayudarle%3F');
 }
 function resetFormularioCotizacion() {
   clienteCotizacion = null;
@@ -5317,7 +5646,7 @@ function waFollow(tel, nombre, folio) {
   const t = tel.replace(/[^0-9]/g,'');
   const num = t.startsWith('52') ? t : '52' + t;
   const msg = `Hola ${nombre}, somos Materiales Troncoso. Le contactamos respecto a su cotización #${folio}. ¿Tiene alguna duda o desea proceder con su pedido?`;
-  window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(msg), '_blank');
+  wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(msg));
 }
 // Botón para reenviar la cotización completa (productos + políticas) desde Seguimiento — solo JMG con teléfono
 function botonCotizacionCompletaWA(c) {
@@ -5412,7 +5741,7 @@ function reenviarCotizacionCompletaWA(docId) {
   var msg = mensajeCotizacionWA(cot);
   var tel = cot.clienteTel.replace(/[^0-9]/g,'');
   var num = tel.indexOf('52') === 0 ? tel : '52' + tel;
-  window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(msg), '_blank');
+  wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(msg));
 }
 function cambiarStatus(docId, status) {
   const idx = cotizaciones.findIndex(c => (c._docId||c.folio) == docId);
@@ -6537,16 +6866,16 @@ function enviarCierreWhatsApp(c) {
   var enc = encodeURIComponent(mensajeCierreDia(c));
   var urlViri = 'https://wa.me/' + VIRIDIANA_WHATSAPP + '?text=' + enc;
   var urlJose = 'https://wa.me/' + JOSE_MANUEL_WHATSAPP + '?text=' + enc;
-  setTimeout(function(){ window.open(urlViri, '_blank'); }, 0);
-  setTimeout(function(){ window.open(urlJose, '_blank'); }, 1500);
+  setTimeout(function(){ wspAbrir(urlViri); }, 0);
+  setTimeout(function(){ wspAbrir(urlJose, true); }, 1500);
   var cont = document.getElementById('corte-whatsapp-respaldo');
   if(cont) {
     cont.innerHTML =
       '<div style="margin-top:14px;padding:12px;background:#F0FFF4;border:1.5px solid #22C55E;border-radius:8px;">' +
         '<div style="font-size:12px;font-weight:700;margin-bottom:8px;">📱 Mensajes del cierre — si alguno no se abrió, tócalo:</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-          '<a class="btn btn-verde" href="' + urlViri + '" target="_blank" style="text-decoration:none;font-size:12px;padding:10px 14px;">Viridiana</a>' +
-          '<a class="btn btn-verde" href="' + urlJose + '" target="_blank" style="text-decoration:none;font-size:12px;padding:10px 14px;">José Manuel</a>' +
+          '<a class="btn btn-verde" href="' + urlViri + '" target="_blank" onclick="return wspClick(this)" style="text-decoration:none;font-size:12px;padding:10px 14px;">Viridiana</a>' +
+          '<a class="btn btn-verde" href="' + urlJose + '" target="_blank" onclick="return wspClick(this)" style="text-decoration:none;font-size:12px;padding:10px 14px;">José Manuel</a>' +
         '</div>' +
       '</div>';
   }
@@ -6978,9 +7307,9 @@ function enviarCierreTurno() {
     };
     function abrirWhatsApp() {
       var url = 'https://wa.me/' + VIRIDIANA_WHATSAPP + '?text=' + encodeURIComponent(mensajeCierreTurno(cierre));
-      window.open(url, '_blank');
+      wspAbrir(url);
       var cont = document.getElementById('cierre-turno-whatsapp');
-      if(cont) cont.innerHTML = '<div style="margin-top:12px;padding:12px;background:#F0FFF4;border:1.5px solid #22C55E;border-radius:8px;font-size:12px;font-weight:700;">📱 Si no se abrió WhatsApp, toca aquí: <a href="' + url + '" target="_blank" style="color:#15803D;">Enviar a Viridiana</a></div>';
+      if(cont) cont.innerHTML = '<div style="margin-top:12px;padding:12px;background:#F0FFF4;border:1.5px solid #22C55E;border-radius:8px;font-size:12px;font-weight:700;">📱 Si no se abrió WhatsApp, toca aquí: <a href="' + url + '" target="_blank" onclick="return wspClick(this)" style="color:#15803D;">Enviar a Viridiana</a></div>';
     }
     return db.collection('cierres_turno').add(cierre).then(function(){
       showToast('✅ Turno cerrado — resumen listo para Viridiana');
@@ -7113,9 +7442,9 @@ function registrarRetiroPrevio() {
     function abrirWhatsApp() {
       var datos = Object.assign({ efectivoTurno: d.efectivo, entregadoAntes: d.entregadoAntes, restante: Math.max(0, disponible - monto) }, entrega);
       var url = 'https://wa.me/' + VIRIDIANA_WHATSAPP + '?text=' + encodeURIComponent(mensajeRetiroPrevio(datos));
-      window.open(url, '_blank');
+      wspAbrir(url);
       var cont = document.getElementById('retiro-previo-whatsapp');
-      if(cont) cont.innerHTML = '<div style="margin-top:12px;padding:12px;background:#F0FFF4;border:1.5px solid #22C55E;border-radius:8px;font-size:12px;font-weight:700;">📱 Si no se abrió WhatsApp, toca aquí: <a href="' + url + '" target="_blank" style="color:#15803D;">Avisar a Viridiana</a></div>';
+      if(cont) cont.innerHTML = '<div style="margin-top:12px;padding:12px;background:#F0FFF4;border:1.5px solid #22C55E;border-radius:8px;font-size:12px;font-weight:700;">📱 Si no se abrió WhatsApp, toca aquí: <a href="' + url + '" target="_blank" onclick="return wspClick(this)" style="color:#15803D;">Avisar a Viridiana</a></div>';
     }
     return db.collection('entregas_efectivo').add(entrega).then(function(){
       showToast('✅ Retiro previo registrado — entrégale ' + fmtMoney(monto) + ' a Viridiana');
@@ -8016,7 +8345,7 @@ function whatsappNC() {
   const tel = cliente.telefono.replace(/[^0-9]/g,'');
   const num = tel.startsWith('52') ? tel : '52' + tel;
   const msg = `Hola ${cliente.nombre}, somos Materiales Troncoso. Le confirmamos su nota de crédito ${folioStr} (${tipoLabel}) por un monto de ${fmtMoney(total)}. Cualquier duda quedamos a sus órdenes.`;
-  window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(msg), '_blank');
+  wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(msg));
 }
 
 // ════ NC — vista por rol ════
@@ -8327,10 +8656,10 @@ function abrirWhatsAppSolicitudFondeo(fondeo) {
     '\n\nToca para responder:\n'+
     '✅ APROBAR → '+urlAprobar+'\n'+
     '❌ RECHAZAR → '+urlRechazar;
-  window.open('https://wa.me/'+JOSE_MANUEL_WHATSAPP+'?text='+encodeURIComponent(msg),'_blank');
+  wspAbrir('https://wa.me/'+JOSE_MANUEL_WHATSAPP+'?text='+encodeURIComponent(msg));
   // Enviar también a Viridiana
   setTimeout(function(){
-    window.open('https://wa.me/'+VIRIDIANA_WHATSAPP+'?text='+encodeURIComponent(msg),'_blank');
+    wspAbrir('https://wa.me/'+VIRIDIANA_WHATSAPP+'?text='+encodeURIComponent(msg), true);
   }, 1000);
   if(fondeo._docId && db) {
     db.collection('fondeos').doc(fondeo._docId).update({ whatsappEnviado: true }).catch(function(e){ console.log(e); });
@@ -8418,7 +8747,7 @@ function notificarViridianaFondeo(fondeo) {
     '📝 Motivo: '+fondeo.motivo+'\n'+
     '✅ Aprobó: '+fondeo.aprobadoPor+'\n\n'+
     (necesitaEfectivo ? 'Por favor prepara el efectivo.' : 'No requiere entrega de efectivo — es solo informativo.');
-  window.open('https://wa.me/'+VIRIDIANA_WHATSAPP+'?text='+encodeURIComponent(msg),'_blank');
+  wspAbrir('https://wa.me/'+VIRIDIANA_WHATSAPP+'?text='+encodeURIComponent(msg));
   if(fondeo._docId && db) {
     db.collection('fondeos').doc(fondeo._docId).update({ whatsappViriEnviado: true }).catch(function(e){ console.log(e); });
   }
@@ -10161,7 +10490,7 @@ function enviarRecordatorioCobro(docId) {
   var tel = (c.telefono || '').replace(/[^0-9]/g,'');
   if(!tel) { showToast('⚠️ Este cliente no tiene teléfono registrado'); return; }
   var num = tel.indexOf('52') === 0 ? tel : '52' + tel;
-  window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(mensajeRecordatorioCobroWA(c)), '_blank');
+  wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(mensajeRecordatorioCobroWA(c)));
 }
 
 // Vista de solo lectura — el abono se registra en la ficha del proveedor
@@ -10229,7 +10558,7 @@ function verificarAlertasCuentasPorPagar() {
       return '• ' + (c.proveedor || 'Sin nombre') + ' — ' + fmtMoney(c.saldo || c.total || 0) + ' — Vence: ' + c.vencimiento;
     }).join('\n');
     if(confirm(msg + '\n\n¿Enviar alerta por WhatsApp?')) {
-      window.open('https://wa.me/' + JOSE_MANUEL_WHATSAPP + '?text=' + encodeURIComponent(msg), '_blank');
+      wspAbrir('https://wa.me/' + JOSE_MANUEL_WHATSAPP + '?text=' + encodeURIComponent(msg));
       var batch = db.batch();
       porVencer.forEach(function(c) {
         batch.update(db.collection('cuentas_pagar').doc(c._docId), { alertaSent: true });
@@ -12856,7 +13185,7 @@ function notificarOperadorPedido(pedido, operadorNombre) {
     '\nEntra al CRM para ver el detalle:\n'+
     'jmgcapga.github.io/crm-troncoso';
 
-  window.open('https://wa.me/'+operadorUser.tel+'?text='+encodeURIComponent(msg),'_blank');
+  wspAbrir('https://wa.me/'+operadorUser.tel+'?text='+encodeURIComponent(msg));
 }
 
 // ════ ALERTAS — entregas incompletas (badge Ivette) ════
@@ -14944,7 +15273,7 @@ function waPedidoEnRuta(docId) {
   var t = p.telefono.replace(/[^0-9]/g,'');
   var num = t.startsWith('52') ? t : '52' + t;
   var msg = '📦 *MATERIALES TRONCOSO*\n\nHola ' + (p.cliente||p.c||'') + ', su pedido ' + p.id + ' está en camino.\n\n🚛 Su material llegará en breve.\n📍 Dirección confirmada: ' + (p.direccion||'') + '\n\nCualquier duda al 5555906802\nmaterialestroncoso.com';
-  window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(msg), '_blank');
+  wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(msg));
 }
 
 // ════ PEDIDOS — vista operador ════
@@ -15014,7 +15343,7 @@ function mensajeAvisoChoferes(pedido) {
     '\nSe entrega en orden: el más antiguo sale primero. Revísalo en el CRM (Ventas → Notas de venta disponibles):\n👉 ' + CRM_BASE_URL;
 }
 function avisarChoferesWhatsApp(pedido) {
-  window.open('https://wa.me/?text=' + encodeURIComponent(mensajeAvisoChoferes(pedido)), '_blank');
+  wspAbrir('https://wa.me/?text=' + encodeURIComponent(mensajeAvisoChoferes(pedido)));
   var f = document.getElementById('aviso-choferes-flotante');
   if(f) f.remove();
 }
@@ -16552,7 +16881,7 @@ function poWhatsAppCliente(id) {
   var num = t.indexOf('52') === 0 && t.length > 10 ? t : '52' + t;
   var msg = 'Hola ' + (p.cliente.nombre || '') + ', somos Materiales Troncoso. Recibimos tu pago de ' + poFmt(p.total) + ' (' + (p.folioExterno || '') + '). ' +
     (p.modoEntrega === 'recoge' ? 'Tu pedido estará listo para recoger en Eje 3 Oriente 943, Iztacalco.' : 'Tu pedido entra a ruta: te llamamos antes de salir. La entrega es a pie de camión / planta baja.') + ' ¡Gracias por tu compra!';
-  window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(msg), '_blank');
+  wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(msg));
   if(!p.vistoPor) poMarcarVisto(id);
 }
 
@@ -16764,7 +17093,7 @@ function poEnviarLinkWA() {
   var u = window._poUltimoLink; if(!u || !u.cot.clienteTel) return;
   var t = String(u.cot.clienteTel).replace(/[^0-9]/g, '');
   var num = t.indexOf('52') === 0 && t.length > 10 ? t : '52' + t;
-  window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(poMensajeLinkWA(u.cot, u.d)), '_blank');
+  wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(poMensajeLinkWA(u.cot, u.d)));
 }
 </script>
 <script>
@@ -17064,7 +17393,7 @@ function waHtmlChat() {
   h += '</div><div style="padding:10px;border-top:1px solid #E0DBD3;">';
   if(vencida) {
     h += '<div style="font-size:12px;color:#6B6560;margin-bottom:6px;">Ya pasaron 24 h desde su último mensaje: Meta solo permite escribirle con plantilla. Escríbele desde la Línea A:</div>' +
-      '<a class="btn btn-verde" style="display:block;text-align:center;text-decoration:none;" target="_blank" rel="noopener" href="https://wa.me/52' + waTel10(c.telefono) + '?text=' + encodeURIComponent('Hola ' + (c.nombreCliente || c.nombreWA || '') + ', te escribo de Materiales Troncoso por tu cotización.') + '">📱 Escribirle desde la Línea A</a>';
+      '<a class="btn btn-verde" style="display:block;text-align:center;text-decoration:none;" target="_blank" rel="noopener" onclick="return wspClick(this)" href="https://wa.me/52' + waTel10(c.telefono) + '?text=' + encodeURIComponent('Hola ' + (c.nombreCliente || c.nombreWA || '') + ', te escribo de Materiales Troncoso por tu cotización.') + '">📱 Escribirle desde la Línea A</a>';
   } else {
     h += '<div style="display:flex;gap:8px;"><textarea id="wa-texto" rows="2" placeholder="Escribe como mostrador (pausa al agente)…" style="flex:1;border:1.5px solid #E0DBD3;border-radius:10px;padding:8px;font-family:inherit;font-size:14px;resize:none;"></textarea>' +
       '<button id="wa-enviar" class="btn btn-naranja" onclick="waEnviar(\'' + waEsc(c._id) + '\')" style="padding:0 16px;">Enviar</button></div>';
@@ -17604,6 +17933,154 @@ function turnosImprimir() {
   w.document.write(html);
   w.document.close();
 }
+</script>
+<script>
+// ════ WHATSAPP DIRECTO — un solo lugar decide cómo se abre ════
+// Antes cada envío abría wa.me en una pestaña nueva: con WhatsApp Web eso choca con la pestaña que ya tienes abierta
+// ("abierto en otra ventana — usar aquí"). Ahora, en computadora, cada equipo elige UNA vez (botón 💬 del encabezado):
+//   • App de WhatsApp: abre el chat directo en la app (enlace whatsapp://), sin pestañas ni sesiones nuevas.
+//   • WhatsApp Web: siempre usa la MISMA pestaña ("wsp_troncoso"), no abre una nueva en cada envío.
+// En celular se queda como estaba (wa.me abre la app). Siempre queda el mensaje escrito: falta tocar enviar en WhatsApp.
+var WSP_MODO_KEY = 'troncoso_wsp_modo';
+var WSP_VENTANA = 'wsp_troncoso';
+var wspDespuesModo = null;
+var wspUltimaURL = '';
+var wspAyudaTimer = null;
+
+function wspEsMovil() {
+  var ua = navigator.userAgent || '';
+  return /Android|iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+}
+function wspModo() {
+  var m = '';
+  try { m = localStorage.getItem(WSP_MODO_KEY) || ''; } catch(e) { m = ''; }
+  return (m === 'app' || m === 'web') ? m : '';
+}
+
+// Desarma el enlace wa.me que ya arma cada pantalla: https://wa.me/<tel>?text=…  ·  https://wa.me/?text=…  ·  api.whatsapp.com/send?text=…
+function wspPartes(url) {
+  url = String(url || '');
+  var num = '', texto = '';
+  var m = /^https:\/\/wa\.me\/(\d*)\?text=([\s\S]*)$/.exec(url);
+  if(m) { num = m[1]; texto = m[2]; }
+  else {
+    var m2 = /^https:\/\/api\.whatsapp\.com\/send\?text=([\s\S]*)$/.exec(url);
+    if(!m2) return null;
+    texto = m2[1];
+  }
+  var q = (num ? 'phone=' + num + '&' : '') + 'text=' + texto;
+  return { app: 'whatsapp://send?' + q, web: num ? 'https://web.whatsapp.com/send?' + q : url };
+}
+
+function wspLanzarApp(href) {
+  var a = document.createElement('a');
+  a.href = href;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+// Si la app abrió, esta pestaña pierde el foco. Si no pasó nada en 2.5 s, se ofrece la salida de emergencia.
+function wspVigilarApertura() {
+  var salio = false;
+  function marca() { salio = true; }
+  window.addEventListener('blur', marca, { once: true });
+  document.addEventListener('visibilitychange', marca, { once: true });
+  setTimeout(function() {
+    window.removeEventListener('blur', marca);
+    document.removeEventListener('visibilitychange', marca);
+    if(!salio) wspMostrarAyuda();
+  }, 2500);
+}
+function wspCerrarAyuda() {
+  if(wspAyudaTimer) { clearTimeout(wspAyudaTimer); wspAyudaTimer = null; }
+  var a = document.getElementById('wsp-ayuda');
+  if(a) a.remove();
+}
+function wspMostrarAyuda() {
+  wspCerrarAyuda();
+  var a = document.createElement('div');
+  a.id = 'wsp-ayuda';
+  a.style.cssText = 'position:fixed;left:14px;bottom:14px;z-index:9996;background:#fff;border:2px solid #16A34A;border-radius:12px;padding:12px 14px;max-width:300px;box-shadow:0 6px 20px rgba(0,0,0,0.25);font-family:\'Barlow\',sans-serif;font-size:13px;';
+  a.innerHTML =
+    '<div style="font-weight:800;margin-bottom:6px;">💬 ¿No se abrió WhatsApp?</div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+      '<button type="button" class="btn btn-verde" onclick="wspAbrirEnWeb()" style="font-size:12px;padding:7px 10px;">Abrir en WhatsApp Web</button>' +
+      '<button type="button" class="btn btn-gris" onclick="wspCerrarAyuda();wspElegirModo()" style="font-size:12px;padding:7px 10px;">Cambiar</button>' +
+      '<button type="button" class="btn btn-gris" onclick="wspCerrarAyuda()" style="font-size:12px;padding:7px 10px;">✕</button>' +
+    '</div>';
+  document.body.appendChild(a);
+  wspAyudaTimer = setTimeout(wspCerrarAyuda, 14000);
+}
+function wspAbrirEnWeb() {
+  var p = wspPartes(wspUltimaURL);
+  wspCerrarAyuda();
+  if(p) window.open(p.web, WSP_VENTANA);
+}
+
+// url: el mismo enlace wa.me que ya se armaba. esSegundo: segundo mensaje seguido (en Web no pisa el primero).
+function wspAbrir(url, esSegundo) {
+  var p = wspPartes(url);
+  if(!p || wspEsMovil()) { window.open(url, '_blank'); return; }
+  var modo = wspModo();
+  if(!modo) { wspElegirModo(function() { wspAbrir(url, esSegundo); }); return; }
+  wspUltimaURL = url;
+  if(modo === 'web') { window.open(p.web, esSegundo ? '_blank' : WSP_VENTANA); return; }
+  wspLanzarApp(p.app);
+  if(!esSegundo) wspVigilarApertura();
+}
+// Para enlaces <a> ya armados (respaldos "si no se abrió, toca aquí")
+function wspClick(a) {
+  wspAbrir(a.href);
+  return false;
+}
+
+function wspGuardarModo(modo) {
+  try { localStorage.setItem(WSP_MODO_KEY, modo); } catch(e) { console.log(e); }
+  var m = document.getElementById('modal-wsp-modo');
+  if(m) m.remove();
+  showToast(modo === 'app' ? '✅ WhatsApp se abrirá directo en la app' : '✅ WhatsApp usará siempre la misma pestaña de Web');
+  var sigue = wspDespuesModo;
+  wspDespuesModo = null;
+  if(typeof sigue === 'function') sigue();
+}
+function wspCancelarModo() {
+  wspDespuesModo = null;
+  var m = document.getElementById('modal-wsp-modo');
+  if(m) m.remove();
+}
+function wspElegirModo(despues) {
+  var viejo = document.getElementById('modal-wsp-modo');
+  if(viejo) viejo.remove();
+  wspDespuesModo = typeof despues === 'function' ? despues : null;
+  var actual = wspModo();
+  function opcion(modo, titulo, detalle) {
+    var sel = actual === modo;
+    return '<button type="button" onclick="wspGuardarModo(\'' + modo + '\')" style="display:block;width:100%;text-align:left;padding:14px;margin-bottom:10px;border-radius:12px;cursor:pointer;font-family:inherit;' +
+      'border:2px solid ' + (sel ? '#16A34A' : '#D8D0C8') + ';background:' + (sel ? '#F0FFF4' : '#fff') + ';">' +
+      '<div style="font-size:15px;font-weight:800;">' + titulo + (sel ? ' ✓' : '') + '</div>' +
+      '<div style="font-size:12px;color:#6B6560;margin-top:3px;line-height:1.4;">' + detalle + '</div></button>';
+  }
+  var m = document.createElement('div');
+  m.id = 'modal-wsp-modo';
+  m.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.7);display:flex;align-items:center;justify-content:center;padding:16px;';
+  m.innerHTML =
+    '<div style="background:#fff;border-radius:14px;padding:22px;max-width:420px;width:100%;">' +
+      '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:22px;letter-spacing:1px;margin-bottom:4px;">💬 ¿CÓMO ABRES WHATSAPP EN ESTA COMPUTADORA?</div>' +
+      '<div style="font-size:12px;color:#6B6560;margin-bottom:12px;">Se elige una vez y se queda guardado en esta computadora. Siempre puedes cambiarlo con el botón 💬 de arriba.</div>' +
+      opcion('app', '🖥️ App de WhatsApp (recomendado)', 'Abre el chat directo en la app, sin pestañas nuevas ni sesiones repetidas. La primera vez el navegador pregunta si puede abrir WhatsApp: marca "permitir siempre".') +
+      opcion('web', '🌐 WhatsApp Web', 'Usa siempre la misma pestaña de Web. Si ya tienes WhatsApp Web abierto en otra pestaña, ciérrala y deja solo la que abre el CRM.') +
+      '<button type="button" class="btn btn-gris" style="width:100%;" onclick="wspCancelarModo()">Cancelar</button>' +
+    '</div>';
+  document.body.appendChild(m);
+}
+
+// En celular no hace falta elegir: wa.me ya abre la app
+(function() {
+  var b = document.getElementById('wsp-btn-modo');
+  if(b && wspEsMovil()) b.style.display = 'none';
+})();
 </script>
 </body>
 </html>
