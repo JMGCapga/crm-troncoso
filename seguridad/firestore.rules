@@ -39,10 +39,28 @@ service cloud.firestore {
         'carlos@troncoso-crm.com'
       ];
     }
+    // El teléfono existe, está activo y está asignado a ESTE operador (el correo de su sesión).
     function telefonoEmpresaActivo(tel) {
       return tel is string && tel.size() >= 16
         && exists(/databases/$(database)/documents/dispositivos_empresa/$(tel))
-        && get(/databases/$(database)/documents/dispositivos_empresa/$(tel)).data.activo == true;
+        && get(/databases/$(database)/documents/dispositivos_empresa/$(tel)).data.activo == true
+        && get(/databases/$(database)/documents/dispositivos_empresa/$(tel)).data.get('operadorEmail', '') == request.auth.token.get('email', '');
+    }
+    // Cada id interno va con SU correo (no se puede asignar un teléfono a quien no es operador).
+    function operadorValido(opId, opEmail) {
+      return (opId == '3333' && opEmail == 'francisco@troncoso-crm.com')
+          || (opId == '4444' && opEmail == 'agustin@troncoso-crm.com')
+          || (opId == '5555' && opEmail == 'carlos@troncoso-crm.com');
+    }
+    // Dónde estaba el teléfono al iniciar el turno (coordenadas reales, nada más).
+    function ubicacionValida(u) {
+      return u is map
+        && u.keys().hasOnly(['lat', 'lng', 'precisionM', 'ms'])
+        && u.keys().hasAll(['lat', 'lng', 'precisionM', 'ms'])
+        && u.lat is number && u.lat >= -90 && u.lat <= 90
+        && u.lng is number && u.lng >= -180 && u.lng <= 180
+        && u.precisionM is number && u.precisionM >= 0
+        && u.ms is number;
     }
 
     // ── Solo Director y Gerencia: nómina, empleados, préstamos ──
@@ -193,6 +211,9 @@ service cloud.firestore {
     //    CERRAR su turno abierto, una vez. Al cerrar solo cambian estado/hora de salida/nota.
     //  - La hora que cuenta es la del servidor de Google (request.time), no la del celular.
     //  - Cada quien lee solo los suyos; Director y Gerencia leen todos.
+    // ── Ubicación del negocio (para medir a qué distancia inicia turno cada operador). Solo Director y Gerencia. ──
+    match /config_negocio/{id} { allow read, write: if esAdmin(); }
+
     // ── Teléfonos de la empresa: cada quien comprueba el suyo por su id (32 caracteres al azar, guardado en ese teléfono).
     //    La lista, las altas y las bajas son de Director y Gerencia. No se borran: se revocan (queda historial). ──
     match /dispositivos_empresa/{id} {
@@ -200,30 +221,36 @@ service cloud.firestore {
       allow list: if esAdmin();
       allow create: if esAdmin()
         && id.size() >= 16
-        && request.resource.data.keys().hasOnly(['nombre', 'activo', 'autorizadoPor', 'autorizadoEmail', 'autorizadoEl', 'autorizadoMs', 'agente'])
+        && request.resource.data.keys().hasOnly(['nombre', 'activo', 'operadorId', 'operadorEmail', 'autorizadoPor', 'autorizadoEmail', 'autorizadoEl', 'autorizadoMs', 'agente'])
         && request.resource.data.nombre is string
         && request.resource.data.nombre.size() > 0
         && request.resource.data.nombre.size() <= 40
         && request.resource.data.activo == true
+        && operadorValido(request.resource.data.get('operadorId', ''), request.resource.data.get('operadorEmail', ''))
         && request.resource.data.autorizadoEmail == request.auth.token.get('email', '')
         && request.resource.data.autorizadoEl == request.time;
       allow update: if esAdmin()
         && request.resource.data.activo is bool
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activo', 'revocadoPor', 'revocadoEl']);
+        && request.resource.data.nombre is string
+        && request.resource.data.nombre.size() > 0
+        && request.resource.data.nombre.size() <= 40
+        && (!('operadorEmail' in request.resource.data) || operadorValido(request.resource.data.get('operadorId', ''), request.resource.data.get('operadorEmail', '')))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activo', 'revocadoPor', 'revocadoEl', 'nombre', 'operadorId', 'operadorEmail', 'modificadoPor', 'modificadoEl'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['modificadoEl']) || request.resource.data.modificadoEl == request.time);
       allow delete: if false;
     }
 
     match /registro_turnos/{id} {
       allow read: if esAdmin() || (esStaff() && resource.data.email == request.auth.token.get('email', ''));
       allow create: if esStaff()
-        && request.resource.data.keys().hasOnly(['empleadoId', 'empleado', 'rol', 'email', 'fecha', 'inicioMs', 'inicioServidor', 'estado', 'finMs', 'finServidor', 'cierreDeclarado', 'nota', 'dispositivoId'])
+        && request.resource.data.keys().hasOnly(['empleadoId', 'empleado', 'rol', 'email', 'fecha', 'inicioMs', 'inicioServidor', 'estado', 'finMs', 'finServidor', 'cierreDeclarado', 'nota', 'dispositivoId', 'ubicacion'])
         && request.resource.data.email == request.auth.token.get('email', '')
         && request.resource.data.estado == 'abierto'
         && request.resource.data.inicioServidor == request.time
         && request.resource.data.finMs == null
         && request.resource.data.finServidor == null
         && request.resource.data.cierreDeclarado == false
-        && (!esOperador() || telefonoEmpresaActivo(request.resource.data.get('dispositivoId', '')));   // operadores: solo desde un teléfono de la empresa activo
+        && (!esOperador() || (telefonoEmpresaActivo(request.resource.data.get('dispositivoId', '')) && ubicacionValida(request.resource.data.get('ubicacion', null))));   // operadores: solo desde SU teléfono de la empresa activo y con ubicación
       allow update: if esStaff()
         && resource.data.email == request.auth.token.get('email', '')
         && resource.data.estado == 'abierto'
