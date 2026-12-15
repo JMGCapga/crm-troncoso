@@ -62,6 +62,10 @@ service cloud.firestore {
         && u.precisionM is number && u.precisionM >= 0
         && u.ms is number;
     }
+    // Número de línea del teléfono de la empresa: solo para reconocerlo (10 dígitos). El candado NO lo usa.
+    function lineaValida(l) {
+      return l is string && l.matches('[0-9]{10}');
+    }
 
     // ── Solo Director y Gerencia: nómina, empleados, préstamos ──
     match /empleados/{id} { allow read, write: if esAdmin(); }
@@ -221,12 +225,13 @@ service cloud.firestore {
       allow list: if esAdmin();
       allow create: if esAdmin()
         && id.size() >= 16
-        && request.resource.data.keys().hasOnly(['nombre', 'activo', 'operadorId', 'operadorEmail', 'autorizadoPor', 'autorizadoEmail', 'autorizadoEl', 'autorizadoMs', 'agente'])
+        && request.resource.data.keys().hasOnly(['nombre', 'activo', 'operadorId', 'operadorEmail', 'linea', 'autorizadoPor', 'autorizadoEmail', 'autorizadoEl', 'autorizadoMs', 'agente'])
         && request.resource.data.nombre is string
         && request.resource.data.nombre.size() > 0
         && request.resource.data.nombre.size() <= 40
         && request.resource.data.activo == true
         && operadorValido(request.resource.data.get('operadorId', ''), request.resource.data.get('operadorEmail', ''))
+        && (!('linea' in request.resource.data) || lineaValida(request.resource.data.linea))
         && request.resource.data.autorizadoEmail == request.auth.token.get('email', '')
         && request.resource.data.autorizadoEl == request.time;
       allow update: if esAdmin()
@@ -235,7 +240,8 @@ service cloud.firestore {
         && request.resource.data.nombre.size() > 0
         && request.resource.data.nombre.size() <= 40
         && (!('operadorEmail' in request.resource.data) || operadorValido(request.resource.data.get('operadorId', ''), request.resource.data.get('operadorEmail', '')))
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activo', 'revocadoPor', 'revocadoEl', 'nombre', 'operadorId', 'operadorEmail', 'modificadoPor', 'modificadoEl'])
+        && (!('linea' in request.resource.data) || lineaValida(request.resource.data.linea))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activo', 'revocadoPor', 'revocadoEl', 'nombre', 'operadorId', 'operadorEmail', 'linea', 'modificadoPor', 'modificadoEl'])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['modificadoEl']) || request.resource.data.modificadoEl == request.time);
       allow delete: if false;
     }

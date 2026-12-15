@@ -2214,7 +2214,7 @@ function telefonoIdLocal(crear) {
 }
 function telefonoNombre(id) {
   var t = telefonosMapa[id];
-  if(t && t.nombre) return t.nombre;
+  if(t && t.nombre) return t.nombre + (t.linea ? ' (' + t.linea + ')' : '');
   return telefonosCargado ? 'teléfono no identificado' : 'teléfono de la empresa';
 }
 
@@ -2438,6 +2438,7 @@ function telefonosPintar() {
         '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
         '<select id="telefonos-operador" style="' + estiloSel + 'flex:1;min-width:170px;">' + operadoresOpciones('', '¿De qué operador es este teléfono?') + '</select>' +
         '<input type="text" id="telefonos-nombre" maxlength="40" placeholder="Nombre (opcional)" style="' + estiloSel + 'flex:1;min-width:150px;">' +
+        '<input type="tel" id="telefonos-linea" maxlength="20" inputmode="numeric" placeholder="Número de línea, 10 dígitos (opcional)" style="' + estiloSel + 'flex:1;min-width:150px;">' +
         '<button type="button" class="btn btn-naranja" style="padding:9px 14px;" onclick="telefonoAutorizarEste()">✅ Autorizar este teléfono</button></div></div>';
     }
     // lista
@@ -2452,7 +2453,9 @@ function telefonosPintar() {
         var asignado = !!(t.operadorId && USERS[t.operadorId]);
         html += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #F0EDE8;padding:8px 2px;">' +
           '<div style="flex:1;min-width:160px;"><div style="font-size:13px;font-weight:700;">' + escHtmlCot(t.nombre || '') + (k === miId ? ' <span style="font-weight:400;color:var(--suave);">· este teléfono</span>' : '') + '</div>' +
-          '<div style="font-size:11px;color:var(--suave);">Autorizó ' + escHtmlCot(t.autorizadoPor || '') + (cuando ? ' · ' + cuando : '') + (!activo && t.revocadoPor ? ' · revocó ' + escHtmlCot(t.revocadoPor) : '') + '</div></div>' +
+          '<div style="font-size:11px;color:var(--suave);">Autorizó ' + escHtmlCot(t.autorizadoPor || '') + (cuando ? ' · ' + cuando : '') + (!activo && t.revocadoPor ? ' · revocó ' + escHtmlCot(t.revocadoPor) : '') + '</div>' +
+          '<div style="font-size:12px;margin-top:3px;">' + (t.linea ? '📞 ' + escHtmlCot(t.linea) + ' · ' : '<span style="color:var(--suave);">Sin número de línea · </span>') +
+          '<a href="#" onclick="telefonoEditarLinea(\'' + k + '\'); return false;" style="color:#E8500A;font-weight:700;">' + (t.linea ? '✏️ cambiar' : '➕ agregar número') + '</a></div></div>' +
           '<select onchange="telefonoAsignarOperador(\'' + k + '\', this.value)" title="Operador de este teléfono" style="' + estiloSel + (asignado ? '' : 'border-color:#DC2626;color:#991B1B;font-weight:700;') + '">' +
             operadoresOpciones(asignado ? t.operadorId : '', asignado ? '—' : '⚠️ Sin operador: asignar a…') + '</select>' +
           '<div style="font-size:12px;font-weight:700;color:' + (activo ? '#16A34A' : '#DC2626') + ';">' + (activo ? '🟢 Activo' : '🔴 Revocado') + '</div>' +
@@ -2471,16 +2474,22 @@ function telefonoAutorizarEste() {
   var nombre = (inp ? inp.value : '').replace(/\s+/g, ' ').trim();
   if(!nombre) nombre = 'Teléfono de ' + USERS[opId].name;
   if(nombre.length > 40) { showToast('⚠️ El nombre es muy largo (máximo 40 letras)'); return; }
+  var inpLinea = document.getElementById('telefonos-linea');
+  var lineaTxt = inpLinea ? inpLinea.value.trim() : '';
+  var linea = lineaNormalizar(lineaTxt);
+  if(lineaTxt && !linea) { showToast('⚠️ El número de línea debe tener 10 dígitos (ej. 5512345678). Déjalo vacío si no lo tienes.'); return; }
   var id = telefonoIdLocal(true);
   if(!id) { showToast('⚠️ Este navegador no deja guardar datos (¿modo privado?). Ábrelo en una ventana normal.'); return; }
   if(telefonosMapa[id]) { showToast('Este teléfono ya está registrado'); telefonosPintar(); return; }
-  db.collection('dispositivos_empresa').doc(id).set({
+  var alta = {
     nombre: nombre, activo: true,
     operadorId: opId, operadorEmail: USERS[opId].email,
     autorizadoPor: currentUser.name, autorizadoEmail: currentUser.email,
     autorizadoEl: firebase.firestore.FieldValue.serverTimestamp(), autorizadoMs: Date.now(),
     agente: String(navigator.userAgent || '').slice(0, 120)
-  }).then(function() {
+  };
+  if(linea) alta.linea = linea;
+  db.collection('dispositivos_empresa').doc(id).set(alta).then(function() {
     showToast('✅ Teléfono autorizado: ' + nombre);
     telefonosCargar();
   }).catch(function(e) {
@@ -2503,6 +2512,33 @@ function telefonoAsignarOperador(id, opId) {
     console.log('Error asignando el teléfono:', e);
     showToast('⚠️ No se pudo guardar el cambio. Revisa tu internet e intenta de nuevo.');
     telefonosPintar();
+  });
+}
+// Número de línea: solo para reconocer el teléfono (no lo usa el candado). Acepta 10 dígitos; quita espacios, guiones y la lada +52.
+function lineaNormalizar(txt) {
+  var d = String(txt || '').replace(/\D/g, '');
+  if(d.length === 13 && d.indexOf('521') === 0) d = d.slice(3);
+  else if(d.length === 12 && d.indexOf('52') === 0) d = d.slice(2);
+  return d.length === 10 ? d : '';
+}
+function telefonoEditarLinea(id) {
+  if(!turnoPuedeVerRegistro() || !db) return;
+  var t = telefonosMapa[id];
+  if(!t) return;
+  var resp = window.prompt('Número de línea de «' + t.nombre + '» (10 dígitos).\n\nEs solo para reconocer el teléfono; el candado no lo usa.', t.linea || '');
+  if(resp === null) return;
+  var linea = lineaNormalizar(resp);
+  if(!linea) { showToast('⚠️ El número debe tener 10 dígitos (ej. 5512345678).'); return; }
+  if(linea === t.linea) return;
+  db.collection('dispositivos_empresa').doc(id).update({
+    linea: linea,
+    modificadoPor: currentUser.name, modificadoEl: firebase.firestore.FieldValue.serverTimestamp()
+  }).then(function() {
+    showToast('✅ Número guardado: ' + linea);
+    telefonosCargar();
+  }).catch(function(e) {
+    console.log('Error guardando el número de línea:', e);
+    showToast(e && e.code === 'permission-denied' ? '⚠️ No se pudo guardar: faltan publicar las reglas de Firebase.' : '⚠️ No se pudo guardar el número. Revisa tu internet e intenta de nuevo.');
   });
 }
 function telefonoCambiarEstado(id, activo) {

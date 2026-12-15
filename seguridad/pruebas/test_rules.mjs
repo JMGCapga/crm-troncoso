@@ -322,6 +322,14 @@ console.log('\n9) Teléfonos de la empresa: ligados a su operador; solo Director
   await falla('Alta con id de Francisco y correo de Agustín', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-mezcla-001'), alta('josemanuel', { operadorId: '3333', operadorEmail: 'agustin' + DOM })));
   await falla('Alta ligada a Ivette (no es operadora)', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-ivette-001'), alta('josemanuel', { operadorId: '1111', operadorEmail: 'ivette' + DOM })));
   await falla('Alta ligada a un correo cualquiera', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-hack-00001'), alta('josemanuel', { operadorId: '3333', operadorEmail: 'hacker@gmail.com' })));
+  // número de línea (solo para reconocer el teléfono; opcional; 10 dígitos)
+  await pasa('Alta con número de línea de 10 dígitos', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-linea-ok-01'), alta('josemanuel', { linea: '5512345678' })));
+  await falla('Alta con número de línea con letras', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-linea-mal-01'), alta('josemanuel', { linea: '56106184ab' })));
+  await falla('Alta con número de 9 dígitos', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-linea-mal-02'), alta('josemanuel', { linea: '561061845' })));
+  await falla('Alta con número de 11 dígitos', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-linea-mal-03'), alta('josemanuel', { linea: '55123456781' })));
+  await falla('Alta con número con espacios o guiones', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-linea-mal-04'), alta('josemanuel', { linea: '56-1061-8450' })));
+  await falla('Alta con número que no es texto', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-linea-mal-05'), alta('josemanuel', { linea: 5512345678 })));
+  await falla('Alta con número vacío', setDoc(doc(jm, 'dispositivos_empresa', 'telefono-empresa-linea-mal-06'), alta('josemanuel', { linea: '' })));
 
   // lectura: cada quien comprueba el suyo por id; solo admin lista
   await pasa('Francisco comprueba su teléfono por id', getDoc(doc(fr, 'dispositivos_empresa', TEL_FR)));
@@ -335,6 +343,14 @@ console.log('\n9) Teléfonos de la empresa: ligados a su operador; solo Director
   await pasa('Director revoca un teléfono', updateDoc(doc(jm, 'dispositivos_empresa', NUEVO), { activo: false, revocadoPor: 'Jose Manuel', revocadoEl: serverTimestamp() }));
   await pasa('Gerencia reactiva un teléfono', updateDoc(doc(vi, 'dispositivos_empresa', NUEVO), { activo: true }));
   await pasa('Director renombra un teléfono', updateDoc(doc(jm, 'dispositivos_empresa', NUEVO), { nombre: 'Flota Francisco 2', modificadoPor: 'Jose Manuel', modificadoEl: serverTimestamp() }));
+  await pasa('Director agrega el número de línea a un teléfono', updateDoc(doc(jm, 'dispositivos_empresa', TEL_AG), { linea: '5512345678', modificadoPor: 'Jose Manuel', modificadoEl: serverTimestamp() }));
+  await pasa('Gerencia cambia el número de línea', updateDoc(doc(vi, 'dispositivos_empresa', TEL_AG), { linea: '5587654321', modificadoPor: 'Viridiana', modificadoEl: serverTimestamp() }));
+  await falla('Cambiar el número a uno inválido', updateDoc(doc(jm, 'dispositivos_empresa', TEL_AG), { linea: '123', modificadoPor: 'Jose Manuel', modificadoEl: serverTimestamp() }));
+  await falla('Cambiar el número a texto con letras', updateDoc(doc(jm, 'dispositivos_empresa', TEL_AG), { linea: 'no-es-un-numero', modificadoPor: 'Jose Manuel', modificadoEl: serverTimestamp() }));
+  await falla('Cambiar el número con fecha de modificación inventada', updateDoc(doc(jm, 'dispositivos_empresa', TEL_AG), { linea: '5512345678', modificadoEl: Timestamp.fromMillis(1000) }));
+  await falla('Agustín NO le pone número a su teléfono', updateDoc(doc(ag, 'dispositivos_empresa', TEL_AG), { linea: '5512345678' }));
+  await falla('Ivette NO le pone número a un teléfono', updateDoc(doc(iv, 'dispositivos_empresa', TEL_AG), { linea: '5512345678' }));
+  await pasa('Con número puesto, el teléfono sigue sirviendo para el turno (el número no cambia nada)', setDoc(doc(ag, 'registro_turnos', 'op-ag-linea'), { empleadoId: '4444', empleado: 'Agustín', rol: 'Operador', email: 'agustin' + DOM, fecha: '2026-12-14', inicioMs: Date.now(), inicioServidor: serverTimestamp(), estado: 'abierto', finMs: null, finServidor: null, cierreDeclarado: false, nota: '', dispositivoId: TEL_AG, ubicacion: { lat: 19.3951, lng: -99.1021, precisionM: 25, ms: Date.now() } }));
   await pasa('Director reasigna el teléfono a Agustín', updateDoc(doc(jm, 'dispositivos_empresa', NUEVO), { operadorId: '4444', operadorEmail: 'agustin' + DOM, modificadoPor: 'Jose Manuel', modificadoEl: serverTimestamp() }));
   await pasa('Después de editar, se puede revocar otra vez', updateDoc(doc(jm, 'dispositivos_empresa', NUEVO), { activo: false, revocadoPor: 'Jose Manuel', revocadoEl: serverTimestamp() }));
   await falla('Reasignar con id de Carlos y correo de Francisco', updateDoc(doc(jm, 'dispositivos_empresa', NUEVO), { operadorId: '5555', operadorEmail: 'francisco' + DOM, modificadoPor: 'Jose Manuel', modificadoEl: serverTimestamp() }));
