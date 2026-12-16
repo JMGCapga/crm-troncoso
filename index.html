@@ -3182,10 +3182,16 @@ function checkPin(){
 function cargarContactosStaff(){
   if(!db) return;
   db.collection('config_contactos').doc('staff').get().then(function(doc){
-    if(!doc.exists) return;
+    if(!doc.exists) {
+      if(currentUser && (currentUser.role === 'Director' || currentUser.role === 'Gerencia')) showToast('⚠️ No existe config_contactos/staff: los WhatsApp del CRM saldrán sin destinatario');
+      return;
+    }
     var c = doc.data() || {};
     if(c.josemanuel) JOSE_MANUEL_WHATSAPP = c.josemanuel;
     if(c.viridiana) VIRIDIANA_WHATSAPP = c.viridiana;
+    if((!JOSE_MANUEL_WHATSAPP || !VIRIDIANA_WHATSAPP) && currentUser && (currentUser.role === 'Director' || currentUser.role === 'Gerencia')) {
+      showToast('⚠️ Falta el teléfono de ' + (!VIRIDIANA_WHATSAPP ? 'Viridiana' : 'José Manuel') + ' para los WhatsApp (config_contactos/staff)');
+    }
     Object.keys(USERS).forEach(function(id){
       var clave = USERS[id].email.split('@')[0];
       if(c[clave]) USERS[id].tel = c[clave];
@@ -7502,14 +7508,14 @@ function mensajeCierreDia(c) {
 }
 
 // Siempre se mandan los dos mensajes (Viridiana y José Manuel), cierre quien cierre.
-// Los navegadores suelen bloquear la segunda ventana emergente, por eso además se
-// deja a la vista un botón por destinatario.
+// Un toque abre un solo chat: el segundo (y el primero, si el toque ya caducó) quedan en el panel "Falta enviar",
+// y además se deja a la vista un botón por destinatario.
 function enviarCierreWhatsApp(c) {
   var enc = encodeURIComponent(mensajeCierreDia(c));
   var urlViri = 'https://wa.me/' + VIRIDIANA_WHATSAPP + '?text=' + enc;
   var urlJose = 'https://wa.me/' + JOSE_MANUEL_WHATSAPP + '?text=' + enc;
-  setTimeout(function(){ wspAbrir(urlViri); }, 0);
-  setTimeout(function(){ wspAbrir(urlJose, true); }, 1500);
+  wspAbrir(urlViri);
+  wspAbrir(urlJose, true);
   var cont = document.getElementById('corte-whatsapp-respaldo');
   if(cont) {
     cont.innerHTML =
@@ -7583,7 +7589,7 @@ function cargarCierresDiaHistorial() {
 // Recalcula el día pedido con las mismas cuentas del Cierre del Día y, si ese día se cerró, muestra lo
 // que se guardó al cerrar. Se puede corregir: observaciones, entregas de efectivo sin confirmar y
 // actualizar el cierre con los números actuales. Cada corrección queda en cierres_dia/{fecha}.correcciones
-// con quién, cuándo y cómo estaba antes. Nunca manda WhatsApp.
+// con quién, cuándo y cómo estaba antes. Corregir no manda WhatsApp; solo el botón "Reenviar este corte" lo hace.
 var corteOtroDiaSolicitud = 0;
 var corteOtroDiaActual = null;   // {fecha, datos, cierre} del día que se está viendo
 
@@ -7645,6 +7651,7 @@ function verCorteDeFecha(fecha, subir) {
     var html = '<div style="font-weight:700;font-size:13px;margin-bottom:8px;">' + fechaLargaCorte(fecha).replace(/^./, function(c){ return c.toUpperCase(); }) + (esHoy ? ' (hoy)' : '') + '</div>';
     if(cierre) {
       html += '<div style="background:#DCFCE7;border:1.5px solid #22C55E;border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:12px;font-weight:700;color:#15803D;">✅ Día cerrado a las ' + htmlSeguro(cierre.hora || '') + ' por ' + htmlSeguro(cierre.cerradoPor || '') + '</div>';
+      html += '<button type="button" class="btn btn-verde" onclick="reenviarCorteWhatsApp()" style="width:100%;margin-bottom:10px;font-size:12px;padding:11px;">📲 Reenviar este corte por WhatsApp (Viridiana y José Manuel)</button>';
       difiere = Math.abs(corteNum(cierre.totalVentas) - d.totalVentas) > 0.005 || Math.abs(corteNum(cierre.totalSalidas) - d.totalSalidas) > 0.005 || Math.abs(corteNum(cierre.efectivoCaja) - d.efectivoCaja) > 0.005;
       if(difiere) {
         html += '<div style="background:#FEF3C7;border:1.5px solid #F59E0B;border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:12px;color:#92400E;">⚠️ Lo que ves abajo ya no coincide con lo que se guardó al cerrar (ventas ' + fmtMoney(corteNum(cierre.totalVentas)) + ' · salidas ' + fmtMoney(corteNum(cierre.totalSalidas)) + ' · caja ' + fmtMoney(corteNum(cierre.efectivoCaja)) + '). Se registró o cambió algo después del cierre. Si lo de abajo es lo correcto, toca "Actualizar el cierre".</div>';
@@ -7674,6 +7681,19 @@ function verCorteDeFecha(fecha, subir) {
     console.log('Error cargando corte de otro día:', e);
     if(solicitud === corteOtroDiaSolicitud) cont.innerHTML = '<div style="padding:12px;color:#DC2626;font-size:12px;">⚠️ No se pudo cargar ese día. Intenta de nuevo.</div>';
   });
+}
+
+// Reenvía por WhatsApp el corte guardado de ese día (el mismo mensaje del cierre). Solo si ese día quedó cerrado.
+function reenviarCorteWhatsApp() {
+  var v = corteOtroDiaActual;
+  if(!puedeVerCortesAnteriores()) { showToast('⚠️ Sin permisos'); return; }
+  if(!v || !v.cierre) { showToast('Ese día no está cerrado en el sistema'); return; }
+  var mensaje = '';
+  try { mensaje = mensajeCierreDia(v.cierre); }
+  catch(e) { console.log('Error armando el mensaje del corte:', e); showToast('⚠️ Ese cierre es antiguo y le faltan datos para armar el mensaje'); return; }
+  var enc = encodeURIComponent(mensaje);
+  wspAbrir('https://wa.me/' + VIRIDIANA_WHATSAPP + '?text=' + enc);
+  wspAbrir('https://wa.me/' + JOSE_MANUEL_WHATSAPP + '?text=' + enc, true);
 }
 
 function guardarObservacionesOtroDia() {
@@ -9301,11 +9321,8 @@ function abrirWhatsAppSolicitudFondeo(fondeo) {
   var urlJM = 'https://wa.me/'+JOSE_MANUEL_WHATSAPP+'?text='+encodeURIComponent(msg);
   var urlViri = 'https://wa.me/'+VIRIDIANA_WHATSAPP+'?text='+encodeURIComponent(msg);
   wspAbrir(urlJM);
-  // Enviar también a Viridiana
-  setTimeout(function(){
-    wspAbrir(urlViri, true);
-  }, 1000);
-  fondeoMostrarAvisos(fondeo.folio, urlJM, urlViri);   // por si el navegador no abrió alguno: botones para avisar a mano
+  // También a Viridiana: un toque abre un solo chat, así que su aviso queda en el panel "Falta enviar"
+  wspAbrir(urlViri, true);
   if(fondeo._docId && db) {
     db.collection('fondeos').doc(fondeo._docId).update({ whatsappEnviado: true }).catch(function(e){ console.log(e); });
   }
@@ -18608,11 +18625,19 @@ function turnosImprimir() {
 //   • App de WhatsApp: abre el chat directo en la app (enlace whatsapp://), sin pestañas ni sesiones nuevas.
 //   • WhatsApp Web: siempre usa la MISMA pestaña ("wsp_troncoso"), no abre una nueva en cada envío.
 // En celular se queda como estaba (wa.me abre la app). Siempre queda el mensaje escrito: falta tocar enviar en WhatsApp.
+// REGLA DEL NAVEGADOR: solo deja abrir WhatsApp si el envío nace de un toque del usuario, y UN toque abre UN chat.
+//   • El primer chat se abre solo cuando el toque sigue vigente.
+//   • Los demás (o todos, si el toque ya caducó porque antes se guardó algo en Firebase) quedan en el panel "Falta enviar":
+//     un botón por chat, y cada botón ES un toque nuevo, así que sí abre.
+//   • Siempre hay "📋 Copiar mensaje": sirve aunque el navegador, la app o el enlace fallen.
+//   • Mensajes muy largos no caben en el enlace de la app (Windows): se copian y se abre el chat para pegarlos.
 var WSP_MODO_KEY = 'troncoso_wsp_modo';
 var WSP_VENTANA = 'wsp_troncoso';
-var wspDespuesModo = [];   // envíos que esperan a que elijan cómo abrir WhatsApp (puede haber más de uno)
+var WSP_APP_MAX = 1900;       // Windows no abre enlaces de app de más de ~2,000 caracteres
+var wspDespuesModo = [];      // envíos que esperan a que elijan cómo abrir WhatsApp (puede haber más de uno)
 var wspUltimaURL = '';
 var wspAyudaTimer = null;
+var wspPendientes = [];       // chats que faltan por abrir: un toque abre un solo chat
 
 function wspEsMovil() {
   var ua = navigator.userAgent || '';
@@ -18636,7 +18661,21 @@ function wspPartes(url) {
     texto = m2[1];
   }
   var q = (num ? 'phone=' + num + '&' : '') + 'text=' + texto;
-  return { app: 'whatsapp://send?' + q, web: num ? 'https://web.whatsapp.com/send?' + q : url };
+  return { num: num, texto: texto, app: 'whatsapp://send?' + q, web: num ? 'https://web.whatsapp.com/send?' + q : url };
+}
+
+// Nombre que se muestra en el botón de cada chat pendiente
+function wspUltimos10(t) { return String(t || '').replace(/\D/g, '').slice(-10); }
+function wspEtiqueta(num) {
+  var n = wspUltimos10(num);
+  if(!n) return 'Elegir el chat';
+  if(VIRIDIANA_WHATSAPP && n === wspUltimos10(VIRIDIANA_WHATSAPP)) return 'Viridiana';
+  if(JOSE_MANUEL_WHATSAPP && n === wspUltimos10(JOSE_MANUEL_WHATSAPP)) return 'José Manuel';
+  var ids = Object.keys(USERS);
+  for(var i = 0; i < ids.length; i++) {
+    if(USERS[ids[i]].tel && wspUltimos10(USERS[ids[i]].tel) === n) return USERS[ids[i]].name;
+  }
+  return 'Cliente …' + n.slice(-4);
 }
 
 function wspLanzarApp(href) {
@@ -18646,6 +18685,21 @@ function wspLanzarApp(href) {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
+}
+
+// Todo lo flotante de WhatsApp vive en un solo contenedor, para que nada se encime
+function wspContenedor() {
+  var c = document.getElementById('wsp-flotante');
+  if(c) return c;
+  c = document.createElement('div');
+  c.id = 'wsp-flotante';
+  c.style.cssText = 'position:fixed;left:14px;bottom:84px;z-index:9998;width:calc(100% - 28px);max-width:330px;display:flex;flex-direction:column;gap:8px;pointer-events:none;';
+  document.body.appendChild(c);
+  return c;
+}
+function wspLimpiarContenedor() {
+  var c = document.getElementById('wsp-flotante');
+  if(c && !c.children.length && c.parentNode) c.parentNode.removeChild(c);
 }
 
 // Si la app abrió, esta pestaña pierde el foco. Si no pasó nada en 2.5 s, se ofrece la salida de emergencia.
@@ -18663,21 +18717,23 @@ function wspVigilarApertura() {
 function wspCerrarAyuda() {
   if(wspAyudaTimer) { clearTimeout(wspAyudaTimer); wspAyudaTimer = null; }
   var a = document.getElementById('wsp-ayuda');
-  if(a) a.remove();
+  if(a && a.parentNode) a.parentNode.removeChild(a);
+  wspLimpiarContenedor();
 }
 function wspMostrarAyuda() {
   wspCerrarAyuda();
   var a = document.createElement('div');
   a.id = 'wsp-ayuda';
-  a.style.cssText = 'position:fixed;left:14px;bottom:14px;z-index:9996;background:#fff;border:2px solid #16A34A;border-radius:12px;padding:12px 14px;max-width:300px;box-shadow:0 6px 20px rgba(0,0,0,0.25);font-family:\'Barlow\',sans-serif;font-size:13px;';
+  a.style.cssText = 'pointer-events:auto;background:#fff;border:2px solid #16A34A;border-radius:12px;padding:12px 14px;box-shadow:0 6px 20px rgba(0,0,0,0.25);font-family:\'Barlow\',sans-serif;font-size:13px;';
   a.innerHTML =
     '<div style="font-weight:800;margin-bottom:6px;">💬 ¿No se abrió WhatsApp?</div>' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
       '<button type="button" class="btn btn-verde" onclick="wspAbrirEnWeb()" style="font-size:12px;padding:7px 10px;">Abrir en WhatsApp Web</button>' +
+      '<button type="button" class="btn btn-gris" onclick="wspCopiarMensaje(wspUltimaURL)" style="font-size:12px;padding:7px 10px;">📋 Copiar mensaje</button>' +
       '<button type="button" class="btn btn-gris" onclick="wspCerrarAyuda();wspElegirModo()" style="font-size:12px;padding:7px 10px;">Cambiar</button>' +
       '<button type="button" class="btn btn-gris" onclick="wspCerrarAyuda()" style="font-size:12px;padding:7px 10px;">✕</button>' +
     '</div>';
-  document.body.appendChild(a);
+  wspContenedor().appendChild(a);
   wspAyudaTimer = setTimeout(wspCerrarAyuda, 60000);
 }
 function wspAbrirEnWeb() {
@@ -18686,25 +18742,128 @@ function wspAbrirEnWeb() {
   if(p) window.open(p.web, WSP_VENTANA);
 }
 
-// url: el mismo enlace wa.me que ya se armaba. esSegundo: segundo mensaje seguido (en Web no pisa el primero).
-function wspAbrir(url, esSegundo) {
+// Copia el mensaje del enlace: la salida que siempre funciona (se pega a mano en el chat)
+function wspTextoDe(url) {
   var p = wspPartes(url);
-  if(!p || wspEsMovil()) { window.open(url, '_blank'); return; }
-  var modo = wspModo();
-  if(!modo) { wspElegirModo(function() { wspAbrir(url, esSegundo); }); return; }
+  if(!p) return '';
+  try { return decodeURIComponent(p.texto); } catch(e) { return p.texto; }
+}
+function wspCopiarMensaje(url) {
+  var texto = wspTextoDe(url);
+  if(!texto) { showToast('⚠️ No hay mensaje para copiar'); return; }
+  function listo() { showToast('📋 Mensaje copiado — ábrelo en WhatsApp y pégalo (Ctrl+V / ⌘V)'); }
+  function porRespaldo() {
+    var t = document.createElement('textarea');
+    t.value = texto;
+    t.style.cssText = 'position:fixed;left:-9999px;top:0;';
+    document.body.appendChild(t);
+    t.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch(e) { ok = false; }
+    document.body.removeChild(t);
+    if(ok) listo(); else showToast('⚠️ No se pudo copiar el mensaje');
+  }
+  if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texto).then(listo, porRespaldo);
+  else porRespaldo();
+}
+
+// ¿Este código corre justo después de un toque del usuario? (si no, el navegador bloquea abrir WhatsApp)
+function wspHayGesto() {
+  var ua = navigator.userActivation;
+  return !ua || ua.isActive !== false;
+}
+
+// Abre YA el chat (solo llamar dentro de un toque). Un toque = un chat.
+function wspLanzarURL(url) {
+  var p = wspPartes(url);
   wspUltimaURL = url;
+  if(!p) { window.open(url, '_blank'); return; }
+  if(wspEsMovil()) {
+    var vm = window.open(url, '_blank');
+    if(!vm) wspMostrarAyuda();
+    return;
+  }
+  var modo = wspModo();
+  if(!modo) { wspElegirModo(function() { wspLanzarURL(url); }); return; }
   if(modo === 'web') {
-    var ventana = window.open(p.web, esSegundo ? '_blank' : WSP_VENTANA);
-    if(!ventana) wspMostrarAyuda();   // el navegador bloqueó la pestaña: sale el botón de ayuda
+    var ventana = window.open(p.web, WSP_VENTANA);
+    if(!ventana) wspMostrarAyuda();   // el navegador bloqueó la pestaña
+    return;
+  }
+  if(p.app.length > WSP_APP_MAX) {
+    // Mensaje largo: no cabe en el enlace de la app. Se copia y se abre el chat vacío para pegarlo.
+    wspCopiarMensaje(url);
+    wspLanzarApp('whatsapp://send' + (p.num ? '?phone=' + p.num : ''));
+    wspVigilarApertura();
     return;
   }
   wspLanzarApp(p.app);
-  if(!esSegundo) wspVigilarApertura();
+  wspVigilarApertura();
 }
-// Para enlaces <a> ya armados (respaldos "si no se abrió, toca aquí")
+
+// Punto de entrada de todo el CRM. url: el enlace wa.me que ya arma cada pantalla. esSegundo: ya se mandó otro chat en este mismo paso.
+function wspAbrir(url, esSegundo) {
+  var p = wspPartes(url);
+  if(!p) { window.open(url, '_blank'); return; }
+  if(!wspEsMovil() && !wspModo()) { wspElegirModo(function() { wspAbrir(url, esSegundo); }); return; }
+  wspUltimaURL = url;
+  if(esSegundo || !wspHayGesto()) { wspPendienteAgregar(url); return; }
+  wspLanzarURL(url);
+}
+// Para enlaces <a> ya armados (respaldos "si no se abrió, toca aquí"): son un toque real, se abren directo
 function wspClick(a) {
-  wspAbrir(a.href);
+  wspLanzarURL(a.href);
   return false;
+}
+
+// ── Panel "Falta enviar": un botón por chat; cada botón es un toque nuevo, así que el navegador sí lo deja abrir ──
+function wspPendienteAgregar(url) {
+  var p = wspPartes(url);
+  var ya = wspPendientes.some(function(x) { return x.url === url && !x.hecho; });
+  if(!ya) wspPendientes.push({ url: url, etiqueta: p ? wspEtiqueta(p.num) : 'Abrir chat', hecho: false });
+  wspPendientesPintar();
+}
+function wspPendientesPintar() {
+  var viejo = document.getElementById('wsp-pendientes');
+  var faltan = wspPendientes.filter(function(x) { return !x.hecho; });
+  if(!faltan.length) {
+    wspPendientes = [];
+    if(viejo && viejo.parentNode) viejo.parentNode.removeChild(viejo);
+    wspLimpiarContenedor();
+    return;
+  }
+  var card = viejo || document.createElement('div');
+  card.id = 'wsp-pendientes';
+  card.style.cssText = 'pointer-events:auto;background:#fff;border:2px solid #16A34A;border-radius:14px;padding:12px 14px;box-shadow:0 8px 28px rgba(0,0,0,0.3);font-family:\'Barlow\',sans-serif;font-size:13px;';
+  var html =
+    '<div style="font-weight:800;margin-bottom:2px;">📲 Falta enviar por WhatsApp</div>' +
+    '<div style="color:#6B6560;font-size:12px;margin-bottom:8px;">Toca un nombre: se abre su chat con el mensaje listo. Mándalo y toca el siguiente.</div>';
+  wspPendientes.forEach(function(x, i) {
+    if(x.hecho) return;
+    html +=
+      '<div style="display:flex;gap:6px;margin-bottom:6px;">' +
+        '<button type="button" class="btn btn-verde" style="flex:1;padding:10px;" onclick="wspEnviarPendiente(' + i + ')">📲 ' + escHtmlCot(x.etiqueta) + '</button>' +
+        '<button type="button" class="btn btn-gris" style="padding:10px 12px;" title="Copiar mensaje" onclick="wspCopiarPendiente(' + i + ')">📋</button>' +
+      '</div>';
+  });
+  html += '<button type="button" class="btn btn-gris" style="width:100%;padding:7px;font-size:11px;" onclick="wspPendientesCerrar()">✕ Cerrar</button>';
+  card.innerHTML = html;
+  if(!viejo) wspContenedor().appendChild(card);
+}
+function wspEnviarPendiente(i) {
+  var x = wspPendientes[i];
+  if(!x || x.hecho) return;
+  x.hecho = true;
+  wspPendientesPintar();
+  wspLanzarURL(x.url);
+}
+function wspCopiarPendiente(i) {
+  var x = wspPendientes[i];
+  if(x) wspCopiarMensaje(x.url);
+}
+function wspPendientesCerrar() {
+  wspPendientes = [];
+  wspPendientesPintar();
 }
 
 function wspGuardarModo(modo) {
@@ -18748,39 +18907,6 @@ function wspElegirModo(despues) {
       '<button type="button" class="btn btn-gris" style="width:100%;" onclick="wspCancelarModo()">Cancelar</button>' +
     '</div>';
   document.body.appendChild(m);
-}
-
-// ── Fondeos: tarjeta de respaldo después de guardar la solicitud ──
-// Abrir dos chats seguidos desde código lo puede bloquear el navegador; cada botón de aquí es un clic nuevo y sí abre.
-var _fndUrlJM = '';
-var _fndUrlViri = '';
-var _fndAvisoTimer = null;
-function fondeoCerrarAvisos() {
-  if(_fndAvisoTimer) { clearTimeout(_fndAvisoTimer); _fndAvisoTimer = null; }
-  var c = document.getElementById('fnd-wsp-card');
-  if(c && c.parentNode) c.parentNode.removeChild(c);
-}
-function fondeoMostrarAvisos(folio, urlJM, urlViri) {
-  fondeoCerrarAvisos();
-  _fndUrlJM = urlJM;
-  _fndUrlViri = urlViri;
-  var c = document.createElement('div');
-  c.id = 'fnd-wsp-card';
-  c.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:9995;width:calc(100% - 28px);max-width:420px;background:#fff;border:2px solid #16A34A;border-radius:14px;padding:14px 16px;box-shadow:0 8px 28px rgba(0,0,0,0.3);font-size:13px;';
-  c.innerHTML =
-    '<div style="font-weight:800;margin-bottom:2px;">✅ ' + escHtmlCot(folio || 'Fondeo') + ' guardado</div>' +
-    '<div style="color:#6B6560;margin-bottom:10px;">Si no se abrió WhatsApp con el aviso, tócalos aquí:</div>' +
-    '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-      '<button type="button" class="btn btn-verde" style="flex:1;min-width:130px;padding:10px;" onclick="fondeoAvisarWhatsApp(\'jm\')">📲 José Manuel</button>' +
-      '<button type="button" class="btn btn-verde" style="flex:1;min-width:130px;padding:10px;" onclick="fondeoAvisarWhatsApp(\'viri\')">📲 Viridiana</button>' +
-      '<button type="button" class="btn btn-gris" style="padding:10px 14px;" onclick="fondeoCerrarAvisos()">✕</button>' +
-    '</div>';
-  document.body.appendChild(c);
-  _fndAvisoTimer = setTimeout(fondeoCerrarAvisos, 90000);
-}
-function fondeoAvisarWhatsApp(quien) {
-  if(quien === 'jm') { if(_fndUrlJM) wspAbrir(_fndUrlJM); }
-  else if(_fndUrlViri) wspAbrir(_fndUrlViri, true);
 }
 
 // En celular no hace falta elegir: wa.me ya abre la app
