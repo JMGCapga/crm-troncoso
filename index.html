@@ -9346,7 +9346,7 @@ function abrirWhatsAppSolicitudFondeo(fondeo) {
   var idLink = fondeo._docId || fondeo.folio;
   var urlAprobar = CRM_BASE_URL + '?fondeo=' + idLink + '|token=' + fondeo.tokenAprobacion + '|accion=aprobar|confirm=1';
   var urlRechazar = CRM_BASE_URL + '?fondeo=' + idLink + '|token=' + fondeo.tokenAprobacion + '|accion=rechazar|confirm=1';
-  var msg =
+  var cuerpo =
     '💰 *SOLICITUD DE FONDEO — MATERIALES TRONCOSO*\n\n'+
     '📋 Folio: '+fondeo.folio+'\n'+
     '👤 Solicitante: '+fondeo.solicitadoPor+'\n'+
@@ -9354,12 +9354,17 @@ function abrirWhatsAppSolicitudFondeo(fondeo) {
     '📝 Motivo: '+fondeo.motivo+'\n'+
     '💳 Forma de pago: '+labelFormaPagoFondeo(fondeo.formaPago)+'\n'+
     '📅 Fecha: '+fechaTexto+
-    (fondeo.urgente ? '\n🔴 URGENTE' : '')+
+    (fondeo.urgente ? '\n🔴 URGENTE' : '');
+  // Solo José Manuel (Director) aprueba: su mensaje lleva los links. El de Viridiana NO los lleva (el link registra la aprobación a nombre de José Manuel).
+  var msgJM = cuerpo +
     '\n\nToca para responder:\n'+
     '✅ APROBAR → '+urlAprobar+'\n'+
     '❌ RECHAZAR → '+urlRechazar;
-  var urlJM = 'https://wa.me/'+JOSE_MANUEL_WHATSAPP+'?text='+encodeURIComponent(msg);
-  var urlViri = 'https://wa.me/'+VIRIDIANA_WHATSAPP+'?text='+encodeURIComponent(msg);
+  var msgViri = cuerpo +
+    '\n\n⏳ Pendiente de aprobación de José Manuel.\n'+
+    'Cuando la apruebe te llega el aviso para preparar el efectivo.';
+  var urlJM = 'https://wa.me/'+JOSE_MANUEL_WHATSAPP+'?text='+encodeURIComponent(msgJM);
+  var urlViri = 'https://wa.me/'+VIRIDIANA_WHATSAPP+'?text='+encodeURIComponent(msgViri);
   wspAbrir(urlJM);
   // Viridiana maneja el EFECTIVO: solo se le avisa si el fondeo es en efectivo o mixto. Tarjetas y transferencias son de José Manuel.
   // Un toque abre un solo chat, así que su aviso queda en el panel "Falta enviar".
