@@ -201,6 +201,10 @@ console.log('\n7) Pedidos en línea, pago de cotizaciones, bitácora y config de
   await falla('Ivette NO crea cotización ya "pagada"', addDoc(collection(iv, 'cotizaciones'), { folio: 11, total: 100, status: 'pendiente', pagoOnline: { estado: 'PAGADA' } }));
   await pasa('Ivette cambia status de cotización con link', updateDoc(doc(iv, 'cotizaciones', 'cot_pagada'), { status: 'contactado' }));
   await falla('Ivette NO marca la cotización PAGADA a mano', updateDoc(doc(iv, 'cotizaciones', 'cot_pagada'), { 'pagoOnline.estado': 'PAGADA' }));
+  // editar una cotización (cliente que no sabe el volumen): productos, total, historial; pagoOnline intacto
+  await pasa('Ivette edita cotización con link (productos, total, historial) sin tocar pagoOnline', updateDoc(doc(iv, 'cotizaciones', 'cot_pagada'), { productos: [{ desc: 'X', cant: 2, precio: 10, imp: 20, clave: '' }], subtotal: 20, descuento: 0, total: 20, fecha: '16/12/2026', fechaOriginal: '10/12/2026', editadoPor: 'Ivette', editadoEl: 5, ediciones: 1, historialEdiciones: [{ ms: 1, por: 'Ivette', total: 1500, productos: [] }] }));
+  await falla('Editar cotización NO puede de paso cambiar pagoOnline', updateDoc(doc(iv, 'cotizaciones', 'cot_pagada'), { total: 30, ediciones: 2, pagoOnline: { estado: 'LINK_ENVIADO', monto: 1 } }));
+  await pasa('Director también edita cotización', updateDoc(doc(jm, 'cotizaciones', 'cot_pagada'), { total: 40, ediciones: 2, editadoPor: 'Jose Manuel', editadoEl: 6 }));
   await falla('Director tampoco marca PAGADA a mano', updateDoc(doc(jm, 'cotizaciones', 'cot_pagada'), { pagoOnline: { estado: 'PAGADA' } }));
 
   // bitácora y config

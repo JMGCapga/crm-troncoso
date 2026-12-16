@@ -365,7 +365,8 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
     <div class="panel" id="panel-cotizacion">
       <div id="ventas-subnav-cot"></div>
       <div class="card">
-        <div class="card-title">Nueva Cotización</div>
+        <div class="card-title" id="cot-titulo">Nueva Cotización</div>
+        <div id="cot-edit-banner" style="display:none;background:#FFF4E5;border:2px solid #E8500A;border-radius:10px;padding:10px 12px;margin-bottom:14px;font-size:12px;"></div>
         <div class="form-grid">
           <div class="field">
             <label>Cliente</label>
@@ -453,8 +454,8 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
           <div class="total-item"><label>Total</label><span id="cot-total">$0.00</span></div>
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <button class="btn btn-naranja" onclick="guardarCotizacion()">💾 Guardar Cotización</button>
-          <button class="btn btn-naranja" onclick="crearNotaVentaDirecta()">🎯 Nota de Venta</button>
+          <button class="btn btn-naranja" id="cot-btn-guardar" onclick="guardarCotizacion()">💾 Guardar Cotización</button>
+          <button class="btn btn-naranja" id="cot-btn-nv" onclick="crearNotaVentaDirecta()">🎯 Nota de Venta</button>
           <button class="btn btn-gris" onclick="generarTicket()">🧾 Generar Ticket</button>
           <button class="btn btn-verde" id="cot-btn-compartir-pago" onclick="compartirDatosPagoCotizacion()" style="display:none;">🏦 Compartir datos de pago</button>
         </div>
@@ -2845,8 +2846,9 @@ function mensajeCotizacionWA(cot) {
   totales += '💰 *TOTAL: ' + fmtMoney(parseFloat(cot.total) || 0) + '*';
   var nombre = (cot.cliente && cot.cliente !== 'Público General') ? cot.cliente : '';
 
-  return '📋 *COTIZACIÓN — MATERIALES TRONCOSO*\n' +
-    'Folio: COT-' + String(cot.folio).padStart(3,'0') + (cot.fecha ? '  ·  ' + cot.fecha : '') + '\n\n' +
+  return '📋 *COTIZACIÓN' + (cot.editadoEl ? ' ACTUALIZADA' : '') + ' — MATERIALES TRONCOSO*\n' +
+    'Folio: COT-' + String(cot.folio).padStart(3,'0') + (cot.fecha ? '  ·  ' + cot.fecha : '') + '\n' +
+    (cot.editadoEl ? '🔄 Sustituye a la cotización anterior con este mismo folio.\n' : '') + '\n' +
     'Estimado(a) ' + (nombre ? '*' + nombre + '*' : 'cliente') + ', con gusto le enviamos la cotización solicitada:\n\n' +
     '📦 *Detalle:*\n' + lineas + '\n\n' +
     totales + '\n\n' +
@@ -3070,6 +3072,8 @@ let clienteCotizacion = null;
 let folioActual = 1;
 let filtroSeg = 'todas';
 let prodIdx = 0;
+let cotEditando = null;   // cotización que se está editando (null = cotización nueva)
+let cotGuardandoEdicion = false;
 let clientesCargados = false;
 var productos = [], inventarioCache = [];
 var productosIndex = Object.create(null);
@@ -5463,6 +5467,8 @@ function whatsappCliente() {
   wspAbrir('https://wa.me/' + num + '?text=Hola%20' + encodeURIComponent(clienteSeleccionado.nombre) + '%2C%20somos%20Materiales%20Troncoso.%20%C2%BFComo%20podemos%20ayudarle%3F');
 }
 function resetFormularioCotizacion() {
+  cotEditando = null;
+  cotPintarModoEdicion();
   clienteCotizacion = null;
   document.getElementById('cot-cliente-input').value = '';
   var telPublico = document.getElementById('cot-tel-publico');
@@ -5943,7 +5949,7 @@ function compartirDatosPagoCotizacion() {
   var total = parseFloat((document.getElementById('cot-total').textContent||'0').replace(/[^0-9.]/g,'')) || 0;
   var clienteNombre = clienteCotizacion ? clienteCotizacion.nombre : (document.getElementById('cot-cliente-input').value || 'Público General');
   var clienteTel = clienteCotizacion ? (clienteCotizacion.telefono||'') : (document.getElementById('cot-tel-publico')?.value.trim() || '');
-  var folio = 'COT-' + String(folioActual).padStart(3,'0');
+  var folio = 'COT-' + String(cotEditando ? cotEditando.folio : folioActual).padStart(3,'0');
   compartirDatosPago(rs, folio, clienteNombre, clienteTel, total);
 }
 function getProductos() {
@@ -5982,6 +5988,7 @@ function construirCotizacionDesdeForm(prods, sub, desc, total) {
 }
 
 function guardarCotizacion() {
+  if(cotEditando) { guardarEdicionCotizacion(false); return; }
   const prods = getProductos();
   if(!prods.length) { showToast('Agrega al menos un producto'); return; }
   const { sub, desc, total } = recalcular();
@@ -6009,6 +6016,181 @@ function guardarCotizacion() {
   }
 }
 
+// ════ EDITAR COTIZACIÓN — para clientes que aún no saben el volumen ════
+// Se abre la misma cotización en el formulario (mismo folio) y al guardar se ACTUALIZA, no se crea otra.
+// La versión anterior se guarda en historialEdiciones (últimas 10). No se toca status, folio ni pagoOnline.
+function cotMotivoNoEditable(c) {
+  if(!c) return 'No se encontró la cotización';
+  if(c.status === 'cerrado') return '🎯 Esta cotización ya se cerró como venta: ya no se edita';
+  if(c.status === 'perdido') return '❌ Esta cotización está marcada como perdida';
+  if(c.pagoOnline && c.pagoOnline.estado === 'PAGADA') return '✅ Esta cotización ya fue pagada en línea: ya no se edita';
+  return '';
+}
+function botonEditarCotizacion(c) {
+  if(!c._docId || cotMotivoNoEditable(c)) return '';
+  return '<button class="btn btn-gris" onclick="editarCotizacion(\'' + c._docId + '\')" style="font-size:10px;padding:5px 10px;">✏️ Editar</button>';
+}
+function cotPintarModoEdicion() {
+  var titulo = document.getElementById('cot-titulo');
+  var banner = document.getElementById('cot-edit-banner');
+  var btnG = document.getElementById('cot-btn-guardar');
+  var btnNV = document.getElementById('cot-btn-nv');
+  if(!titulo || !banner || !btnG || !btnNV) return;
+  if(!cotEditando) {
+    titulo.textContent = 'Nueva Cotización';
+    banner.style.display = 'none';
+    banner.innerHTML = '';
+    btnG.textContent = '💾 Guardar Cotización';
+    btnNV.textContent = '🎯 Nota de Venta';
+    return;
+  }
+  var folio = 'COT-' + String(cotEditando.folio).padStart(3, '0');
+  var po = cotEditando.pagoOnline;
+  titulo.textContent = 'Editar Cotización ' + folio;
+  banner.style.display = 'block';
+  banner.innerHTML =
+    '<div style="font-weight:800;margin-bottom:3px;">✏️ Editando ' + folio + ' · ' + htmlSeguro(cotEditando.cliente || 'Público General') + '</div>' +
+    '<div style="color:#6B6560;">Cambia productos, cantidades, precios o lo que haga falta. Al guardar se actualiza esta misma cotización (mismo folio) y se guarda la versión anterior.</div>' +
+    (po && po.estado === 'LINK_ENVIADO'
+      ? '<div style="margin-top:6px;color:#B45309;font-weight:700;">⚠️ Ya tiene un link de pago por ' + fmtMoney(parseFloat(po.monto) || 0) + '. Si cambia el total, hay que generar uno nuevo (al hacerlo el anterior se desactiva).</div>'
+      : '') +
+    '<button type="button" class="btn btn-gris" onclick="cotCancelarEdicion()" style="margin-top:8px;font-size:11px;padding:6px 12px;">✕ Cancelar edición</button>';
+  btnG.textContent = '💾 Guardar cambios';
+  btnNV.textContent = '🎯 Guardar y pasar a Nota de Venta';
+}
+function cotCancelarEdicion() {
+  resetFormularioCotizacion();
+  switchTab('seguimiento', document.getElementById('tab-ventas-btn'));
+}
+function editarCotizacion(docId) {
+  var cot = cotizaciones.find(function(c){ return c._docId === docId; });
+  if(!cot) { showToast('No se encontró la cotización'); return; }
+  var motivo = cotMotivoNoEditable(cot);
+  if(motivo) { showToast(motivo); return; }
+  if(!db) { showToast('⚠️ Sin conexión: no se puede editar'); return; }
+  resetFormularioCotizacion();
+  cotEditando = cot;
+
+  // Cliente (si ya no está en el catálogo se conserva su nombre y teléfono)
+  var cli = cot.clienteId ? clientesCache.find(function(x){ return x.id === cot.clienteId; }) : null;
+  if(cli) {
+    elegirClienteCot(cli.id);
+    if(cot.clienteDom && clienteCotizacion) {
+      var dirs = direccionesDeCliente(cli);
+      var dirGuardada = dirs.find(function(x){ return x.direccion === cot.clienteDom; });
+      var selDir = document.getElementById('cot-direccion-select');
+      if(dirGuardada && dirs.length > 1 && selDir) selDir.value = dirGuardada.id;
+      clienteCotizacion.domicilio = cot.clienteDom;
+    }
+  } else {
+    document.getElementById('cot-cliente-input').value = (cot.cliente && cot.cliente !== 'Público General') ? cot.cliente : '';
+    var telPub = document.getElementById('cot-tel-publico');
+    if(telPub) telPub.value = cot.clienteTel || '';
+    actualizarVisibilidadTelPublicoCot();
+  }
+
+  // Razón social, pago, probabilidad, notas
+  document.getElementById('cot-rs').value = cot.rs || 'JMG';
+  document.getElementById('cot-pago').value = cot.pago || 'efectivo';
+  if(cot.pago === 'tpv') {
+    if(cot.terminal) document.getElementById('cot-terminal').value = cot.terminal;
+    if(cot.tipoTarjeta) document.getElementById('cot-tipo-tarjeta').value = cot.tipoTarjeta;
+  }
+  document.getElementById('cot-prob').value = cot.prob || 'alta';
+  document.getElementById('cot-notas').value = cot.notas || '';
+
+  // Productos: se cargan tal cual (con sus precios); al cambiar una cantidad se vuelve a sugerir el precio por volumen
+  document.getElementById('prod-body').innerHTML = '';
+  prodIdx = 0;
+  var lista = cot.productos || [];
+  if(!lista.length) agregarProducto();
+  lista.forEach(function(p) {
+    var idx = prodIdx;
+    agregarProducto();
+    document.getElementById('p-desc-' + idx).value = p.desc || '';
+    document.getElementById('p-clave-' + idx).value = p.clave || '';
+    document.getElementById('p-cant-' + idx).value = (p.cant !== undefined && p.cant !== null) ? p.cant : 1;
+    document.getElementById('p-precio-' + idx).value = (p.precio !== undefined && p.precio !== null) ? p.precio : 0;
+  });
+  document.getElementById('cot-desc').value = cot.descuento || 0;
+  actualizarComisionCot();
+  recalcular();
+  cotPintarModoEdicion();
+  switchTab('cotizacion', document.getElementById('tab-ventas-btn'));
+  window.scrollTo(0, 0);
+}
+function guardarEdicionCotizacion(aNotaVenta) {
+  var orig = cotEditando;
+  if(!orig || !orig._docId) { showToast('⚠️ No se encontró la cotización que se estaba editando'); return; }
+  if(!db) { showToast('⚠️ Sin conexión — no se pueden guardar los cambios'); return; }
+  if(cotGuardandoEdicion) return;
+  var prods = getProductos();
+  if(!prods.length) { showToast('Agrega al menos un producto'); return; }
+  var r = recalcular();
+  var nueva = construirCotizacionDesdeForm(prods, r.sub, r.desc, r.total);
+  // Cliente que ya no está en el catálogo: se conserva su vínculo
+  if(!nueva.clienteId && orig.clienteId && nueva.cliente === orig.cliente) {
+    nueva.clienteId = orig.clienteId;
+    nueva.clienteDom = nueva.clienteDom || orig.clienteDom || '';
+  }
+  var po = orig.pagoOnline;
+  var cambiaTotal = Math.abs((parseFloat(orig.total) || 0) - r.total) > 0.005;
+  var linkPendiente = !!(po && po.estado === 'LINK_ENVIADO' && cambiaTotal);
+  if(linkPendiente) {
+    var ok = window.confirm('Esta cotización ya tiene un link de pago por ' + fmtMoney(parseFloat(po.monto) || 0) + '.\n\n' +
+      'Si la guardas con otro total, ese link sigue cobrando el monto anterior hasta que generes uno nuevo (al generarlo, el anterior se desactiva solo).\n\n' +
+      '¿Guardar los cambios y generar el link nuevo ahora?');
+    if(!ok) return;
+  }
+  var quien = currentUser ? currentUser.name : 'Desconocido';
+  var ref = db.collection('cotizaciones').doc(orig._docId);
+  cotGuardandoEdicion = true;
+  var cambiosFinal = null;
+  db.runTransaction(function(tx) {
+    return tx.get(ref).then(function(snap) {
+      if(!snap.exists) { var e1 = new Error('NO_EXISTE'); e1.motivo = 'Esa cotización ya no existe'; throw e1; }
+      var act = snap.data();
+      var motivo = cotMotivoNoEditable(act);
+      if(motivo) { var e2 = new Error('BLOQUEADA'); e2.motivo = motivo; throw e2; }
+      var hist = (act.historialEdiciones || []).slice(-9);
+      hist.push(JSON.parse(JSON.stringify({
+        ms: act.editadoEl || act.timestamp || 0,
+        por: act.editadoPor || act.creadoPor || '',
+        fecha: act.fecha || '',
+        total: act.total, subtotal: act.subtotal, descuento: act.descuento,
+        productos: act.productos || []
+      })));
+      var cambios = {
+        cliente: nueva.cliente, clienteId: nueva.clienteId, clienteTel: nueva.clienteTel, clienteDom: nueva.clienteDom,
+        rs: nueva.rs, rsNombre: nueva.rsNombre, rsRFC: nueva.rsRFC,
+        pago: nueva.pago, terminal: nueva.terminal, tipoTarjeta: nueva.tipoTarjeta, comisionEstimadaTexto: nueva.comisionEstimadaTexto,
+        prob: nueva.prob, notas: nueva.notas,
+        productos: nueva.productos, subtotal: nueva.subtotal, descuento: nueva.descuento, total: nueva.total,
+        fecha: nueva.fecha, fechaOriginal: act.fechaOriginal || act.fecha || nueva.fecha,
+        editadoPor: quien, editadoEl: Date.now(), ediciones: (parseInt(act.ediciones, 10) || 0) + 1,
+        historialEdiciones: hist
+      };
+      tx.update(ref, cambios);
+      cambiosFinal = cambios;
+    });
+  }).then(function() {
+    cotGuardandoEdicion = false;
+    var enLista = cotizaciones.find(function(c){ return c._docId === orig._docId; }) || orig;
+    Object.assign(enLista, cambiosFinal);
+    showToast('✅ COT-' + String(enLista.folio).padStart(3, '0') + ' actualizada');
+    resetFormularioCotizacion();
+    if(aNotaVenta) { mostrarModalPedido(enLista, enLista._docId); return; }
+    switchTab('seguimiento', document.getElementById('tab-ventas-btn'));
+    mostrarBtnEnviarCotizacionWA(enLista);
+    if(linkPendiente) setTimeout(function(){ abrirLinkPagoStripe(enLista._docId); }, 300);
+  }).catch(function(e) {
+    cotGuardandoEdicion = false;
+    console.log('Error guardando edición de cotización:', e);
+    if(e && e.motivo) { showToast(e.motivo); resetFormularioCotizacion(); switchTab('seguimiento', document.getElementById('tab-ventas-btn')); return; }
+    showToast('⚠️ No se pudieron guardar los cambios. Revisa tu conexión e intenta de nuevo');
+  });
+}
+
 // ════ NOTA DE VENTA directa desde Cotización — agiliza venta de mostrador ════
 // Guarda la cotización (folio COT-XXX) y de inmediato abre "Confirmar Venta"
 // (mismo modal que Seguimiento → Cerrado), que sí crea la Nota de Venta real
@@ -6016,6 +6198,7 @@ function guardarCotizacion() {
 // cobrar si queda saldo. Reemplaza al viejo "Generar Nota" (solo imprimía
 // una vista previa, nunca guardaba nada — por eso "no funcionaba").
 function crearNotaVentaDirecta() {
+  if(cotEditando) { guardarEdicionCotizacion(true); return; }
   const prods = getProductos();
   if(!prods.length) { showToast('Agrega al menos un producto'); return; }
   if(!db) { showToast('⚠️ Sin conexión — no se puede crear la Nota de Venta'); return; }
@@ -6043,7 +6226,7 @@ function generarTicket() {
   document.getElementById('tk-mensaje-cierre').textContent = cfgTicket.mensajeCierre;
   const tkLogo = document.getElementById('tk-logo');
   if(cfgTicket.logoBase64) { tkLogo.src = cfgTicket.logoBase64; tkLogo.style.display = 'block'; } else { tkLogo.style.display = 'none'; }
-  document.getElementById('tk-folio').textContent = '#' + String(folioActual).padStart(4,'0');
+  document.getElementById('tk-folio').textContent = '#' + String(cotEditando ? cotEditando.folio : folioActual).padStart(4,'0');
   document.getElementById('tk-fecha').textContent = new Date().toLocaleDateString('es-MX');
   document.getElementById('tk-cliente').textContent = cliente ? cliente.nombre : 'Público en General';
   document.getElementById('tk-tel').textContent = cliente ? (cliente.telefono || '') : '';
@@ -6083,11 +6266,13 @@ function renderSeguimiento() {
             <span style="background:${colores[c.prob]}20;color:${colores[c.prob]};border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">${c.prob.toUpperCase()}</span>
             <span style="background:#F0EDE8;border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">${statusLabel[c.status] || c.status}</span>
             ${poBadgePagoOnline(c)}
+            ${c.editadoEl ? '<span style="background:#FFF4E5;color:#B45309;border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">✏️ EDITADA' + (c.ediciones > 1 ? ' x' + c.ediciones : '') + '</span>' : ''}
           </div>
         </div>
         <div class="cot-total">${fmtMoney(c.total)}</div>
       </div>
       <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">
+        ${botonEditarCotizacion(c)}
         ${c.clienteTel ? `<button class="btn btn-verde" onclick="waFollow('${c.clienteTel}','${c.cliente}','${c.folio}')" style="font-size:10px;padding:5px 10px;">📱 WhatsApp</button>` : ''}
         ${botonCotizacionCompletaWA(c)}
         ${poBotonLinkPago(c)}
@@ -6170,7 +6355,7 @@ function imprimirCotizacionFormal(cot) {
       '<div class="marca">' + escHtmlCot(cfg.nombreComercial || 'MATERIALES TRONCOSO') + '</div>' +
       '<div class="sub">' + escHtmlCot(rs.nombre) + ' · RFC ' + escHtmlCot(rs.rfc) + '<br>' + escHtmlCot(cfg.direccion || '') +
       (tels ? '<br>Tel: ' + escHtmlCot(tels) : '') + (cfg.email ? ' · ' + escHtmlCot(cfg.email) : '') + '</div>' +
-    '</div><div class="doc"><div class="t">COTIZACIÓN</div><div class="f">' + folio + '</div><div class="d">' + escHtmlCot(cot.fecha || '') + '</div></div></div>' +
+    '</div><div class="doc"><div class="t">COTIZACIÓN</div><div class="f">' + folio + '</div><div class="d">' + escHtmlCot(cot.fecha || '') + (cot.editadoEl ? ' · ACTUALIZADA' : '') + '</div></div></div>' +
     '<div class="cli"><div><b>Cliente</b>' + escHtmlCot(cot.cliente || 'Público General') + '</div>' +
       '<div><b>Teléfono</b>' + escHtmlCot(cot.clienteTel || '—') + '</div>' +
       '<div><b>Dirección de entrega</b>' + escHtmlCot(cot.clienteDom || '—') + '</div></div>' +
