@@ -891,12 +891,17 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
             </div>
             <div class="field" style="grid-column:1/-1">
               <label>Forma de pago solicitada</label>
-              <select id="nc-forma-pago-liquidacion">
+              <select id="nc-forma-pago-liquidacion" onchange="mixtoRefrescar('nc')">
                 <option value="efectivo">💵 Efectivo</option>
                 <option value="transferencia">🏦 Transferencia</option>
                 <option value="tarjeta">💳 Tarjeta (Morada/Naranja)</option>
                 <option value="mixto">🔀 Mixto (efectivo + transferencia)</option>
               </select>
+            </div>
+            <div id="nc-mixto-wrap" class="field" style="display:none;grid-column:1/-1;background:#F5F2EE;border-radius:10px;padding:12px 14px;margin-bottom:12px;">
+              <label>💵 ¿Cuánto va en EFECTIVO? (el resto va por transferencia)</label>
+              <input type="number" id="nc-mixto-efectivo" placeholder="0.00" min="0" step="0.01" oninput="mixtoRefrescar('nc')">
+              <div id="nc-mixto-info" style="font-size:12px;font-weight:700;margin-top:6px;"></div>
             </div>
             <div id="nc-hint-credito" style="display:none;grid-column:1/-1;background:#ECFDF5;border:1px solid #34D399;border-radius:8px;padding:10px 12px;font-size:12px;color:#065F46;">
               💰 <b>Crédito para próxima compra:</b> se guarda como <b>saldo a favor</b> del cliente. En su siguiente nota o ticket, el sistema le ofrece aplicarlo. <b>No sale efectivo de la caja.</b> El cliente debe estar <b>registrado</b> en Clientes.
@@ -1025,7 +1030,7 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
           <div class="form-grid">
             <div class="field">
               <label>Monto solicitado</label>
-              <input type="number" id="fnd-monto" placeholder="0.00" min="0" step="0.01">
+              <input type="number" id="fnd-monto" placeholder="0.00" min="0" step="0.01" oninput="mixtoRefrescar('fnd')">
             </div>
             <div class="field">
               <label>¿Es urgente?</label>
@@ -1044,13 +1049,18 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
             </div>
             <div class="field" style="grid-column:1/-1">
               <label>Forma de pago solicitada</label>
-              <select id="fnd-pago">
+              <select id="fnd-pago" onchange="mixtoRefrescar('fnd')">
                 <option value="efectivo">💵 Efectivo</option>
                 <option value="transferencia">🏦 Transferencia</option>
                 <option value="tarjeta_nu">💜 Tarjeta Nu (Morada)</option>
                 <option value="tarjeta_afirme">🟠 Tarjeta Afirme (Naranja)</option>
                 <option value="mixto">🔀 Mixto (efectivo + transferencia)</option>
               </select>
+            </div>
+            <div id="fnd-mixto-wrap" class="field" style="display:none;grid-column:1/-1;background:#F5F2EE;border-radius:10px;padding:12px 14px;margin-bottom:12px;">
+              <label>💵 ¿Cuánto va en EFECTIVO? (el resto va por transferencia)</label>
+              <input type="number" id="fnd-mixto-efectivo" placeholder="0.00" min="0" step="0.01" oninput="mixtoRefrescar('fnd')">
+              <div id="fnd-mixto-info" style="font-size:12px;font-weight:700;margin-top:6px;"></div>
             </div>
             <div class="field" style="grid-column:1/-1">
               <label>Motivo</label>
@@ -1525,7 +1535,7 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
           </div>
           <div class="field">
             <label>Monto pagado ($)</label>
-            <input type="number" id="flota-gas-monto" placeholder="Ej. 850">
+            <input type="number" id="flota-gas-monto" placeholder="Ej. 850" oninput="mixtoRefrescar('gas')">
           </div>
           <div class="field">
             <label>Estación de servicio</label>
@@ -1533,13 +1543,18 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
           </div>
           <div class="field">
             <label>Forma de pago</label>
-            <select id="flota-gas-pago">
+            <select id="flota-gas-pago" onchange="mixtoRefrescar('gas')">
               <option value="efectivo">💵 Efectivo</option>
               <option value="transferencia">🏦 Transferencia</option>
               <option value="tarjeta_nu">💜 Tarjeta Nu (Morada)</option>
               <option value="tarjeta_afirme">🟠 Tarjeta Afirme (Naranja)</option>
               <option value="mixto">🔀 Mixto (efectivo + transferencia)</option>
             </select>
+          </div>
+          <div id="gas-mixto-wrap" class="field" style="display:none;grid-column:1/-1;background:#F5F2EE;border-radius:10px;padding:12px 14px;margin-bottom:12px;">
+            <label>💵 ¿Cuánto va en EFECTIVO? (el resto va por transferencia)</label>
+            <input type="number" id="gas-mixto-efectivo" placeholder="0.00" min="0" step="0.01" oninput="mixtoRefrescar('gas')">
+            <div id="gas-mixto-info" style="font-size:12px;font-weight:700;margin-top:6px;"></div>
           </div>
           <div class="field">
             <label>📷 Foto del ticket (opcional)</label>
@@ -1686,17 +1701,22 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
           </div>
           <div class="field">
             <label>Costo</label>
-            <input type="number" id="flota-mec-costo" placeholder="Ej. 1200">
+            <input type="number" id="flota-mec-costo" placeholder="Ej. 1200" oninput="mixtoRefrescar('mec')">
           </div>
           <div class="field">
             <label>Forma de pago</label>
-            <select id="flota-mec-pago">
+            <select id="flota-mec-pago" onchange="mixtoRefrescar('mec')">
               <option value="efectivo">💵 Efectivo</option>
               <option value="transferencia">🏦 Transferencia</option>
               <option value="tarjeta_nu">💜 Tarjeta Nu (Morada)</option>
               <option value="tarjeta_afirme">🟠 Tarjeta Afirme (Naranja)</option>
               <option value="mixto">🔀 Mixto (efectivo + transferencia)</option>
             </select>
+          </div>
+          <div id="mec-mixto-wrap" class="field" style="display:none;grid-column:1/-1;background:#F5F2EE;border-radius:10px;padding:12px 14px;margin-bottom:12px;">
+            <label>💵 ¿Cuánto va en EFECTIVO? (el resto va por transferencia)</label>
+            <input type="number" id="mec-mixto-efectivo" placeholder="0.00" min="0" step="0.01" oninput="mixtoRefrescar('mec')">
+            <div id="mec-mixto-info" style="font-size:12px;font-weight:700;margin-top:6px;"></div>
           </div>
           <div class="field">
             <label>Fecha</label>
@@ -6788,8 +6808,9 @@ function registrarCompraProveedor(proveedorId, proveedor, total, vencimiento, co
 // El dinero de una compra a crédito sale hasta que se abona — por eso la
 // salida se registra aquí y no en guardarCompra(). Cada abono (aunque sea
 // parcial) es su propia salida real.
-function registrarAbonoProveedor(docId, monto, formaPago) {
+function registrarAbonoProveedor(docId, monto, formaPago, mixto) {
   if(!db || !docId || !(monto > 0)) return;
+  if(formaPago === 'mixto' && !(mixto && mixto.ok)) { showToast('⚠️ Pago mixto: falta cuánto va en efectivo'); return Promise.resolve(); }
   var ref = db.collection('cuentas_pagar').doc(docId);
   var cuentaData = null;
   return ref.get().then(function(doc){
@@ -6810,7 +6831,7 @@ function registrarAbonoProveedor(docId, monto, formaPago) {
       });
     });
   }).then(function(){
-    return db.collection('salidas').add({
+    var salidaAbono = {
       fecha: fechaISOLocal(),
       timestamp: Date.now(),
       tipo: 'compra',
@@ -6822,7 +6843,8 @@ function registrarAbonoProveedor(docId, monto, formaPago) {
       formaPago: formaPago || 'efectivo',
       status: 'aprobado',
       cuentaPagarId: docId
-    });
+    };
+    return guardarSalidasMixto(salidaAbono, mixto);   // mixto = dos salidas: solo la de efectivo sale de la caja
   }).then(function(){
     showToast('💸 Abono a proveedor registrado');
   }).catch(function(e){ console.log(e); showToast('⚠️ Error al registrar abono'); });
@@ -8651,6 +8673,8 @@ function recalcularNC() {
   const desc = parseFloat(document.getElementById('nc-desc').value || 0);
   const total = sub * (1 - desc/100);
   document.getElementById('nc-total').textContent = fmtMoney(total);
+  ncTotalActual = total;
+  if(typeof mixtoRefrescar === 'function') mixtoRefrescar('nc');
   return { sub, desc, total };
 }
 function getProductosNC() {
@@ -8785,6 +8809,7 @@ function ncTipoCambio() {
   if(f2) f2.disabled = esCredito;
   var hint = document.getElementById('nc-hint-credito');
   if(hint) hint.style.display = esCredito ? 'block' : 'none';
+  mixtoRefrescar('nc');
 }
 
 // Intenta ligar la NC al cliente registrado: por el clienteId de la nota, por la cotización de origen o, en notas
@@ -8882,6 +8907,11 @@ function guardarNC() {
     showToast('⚠️ Para dejar crédito a próxima compra el cliente debe estar REGISTRADO: búscalo en la lista (o dalo de alta en Clientes).');
     return;
   }
+  var mxNC = null;   // devolución mixta: cuánto se devuelve en efectivo
+  if(tipo !== 'credito_proxima' && document.getElementById('nc-forma-pago-liquidacion').value === 'mixto') {
+    mxNC = mixtoLeer('nc', total);
+    if(!mxNC.ok) { showToast('⚠️ Pago mixto: ' + mxNC.error); return; }
+  }
   const rs = document.getElementById('nc-rs').value;
   const folioStr = 'NC-' + String(folioNCActual).padStart(3,'0');
   // Gerencia y Director se autoaprueban al guardar, igual que el Cierre del
@@ -8911,7 +8941,9 @@ function guardarNC() {
     status: autoAprobar ? 'aprobada' : 'pendiente',
     aprobadaPor: autoAprobar ? currentUser.name : null,
     timestampAprobacion: autoAprobar ? Date.now() : null,
-    notas: document.getElementById('nc-notas').value || ''
+    notas: document.getElementById('nc-notas').value || '',
+    montoEfectivo: mxNC ? mxNC.efectivo : 0,
+    montoTransferencia: mxNC ? mxNC.transferencia : 0
   };
 
   function limpiarFormNC() {
@@ -8926,6 +8958,7 @@ function guardarNC() {
     document.getElementById('nc-notas').value = '';
     ncTipoCambio();
     document.getElementById('nc-desc').value = '0';
+    mixtoLimpiar('nc');
     document.getElementById('nc-prod-body').innerHTML = '';
     clienteNC = null;
     recalcularNC();
@@ -8966,13 +8999,15 @@ function guardarNC() {
     nc._docId = ncRef.id;
     notasCredito.unshift(nc);
     var pendientes = [];
-    if(nc.formaPago === 'efectivo' && nc.tipo !== 'credito_proxima') {
+    var efNC = ncEfectivoDe(nc);   // solo la parte en efectivo sale de la caja
+    if(efNC > 0) {
       pendientes.push(db.collection('salidas').add({
         fecha: fechaISOLocal(),   // formato del corte (AAAA-MM-DD); con nc.fecha (dd/mm/aaaa) la salida nunca aparecía en el corte
         timestamp: Date.now(),
         tipo: 'devolucion',
         tipoLabel: '↩️ Devolución a cliente',
-        monto: nc.total,
+        monto: efNC,
+        formaPago: 'efectivo',
         concepto: nc.folio + ' — ' + nc.cliente,
         rs: nc.razonSocial,
         rsNombre: nc.rsNombre,
@@ -9164,13 +9199,15 @@ function validarNC(docId, status) {
       actualizarCacheLocalInventario(deltasRestock, +1);
       showToast(status === 'aprobada' ? '✅ Nota de crédito aprobada' + (Object.keys(deltasRestock).length ? ' — inventario actualizado' : '') : '❌ Nota de crédito rechazada');
       if(status === 'aprobada') {
-        if(nc.formaPago === 'efectivo' && nc.tipo !== 'credito_proxima') {
+        var efNC = ncEfectivoDe(nc);   // solo la parte en efectivo sale de la caja
+        if(efNC > 0) {
           var salida = {
             fecha: fechaISOLocal(),   // la devolución en efectivo sale el día que se aprueba, no el de la solicitud
             timestamp: Date.now(),
             tipo: 'devolucion',
             tipoLabel: '↩️ Devolución a cliente',
-            monto: nc.total,
+            monto: efNC,
+            formaPago: 'efectivo',
             concepto: nc.folio + ' — ' + nc.cliente,
             rs: nc.razonSocial,
             rsNombre: nc.rsNombre,
@@ -9242,7 +9279,93 @@ var JOSE_MANUEL_WHATSAPP = '';
 var VIRIDIANA_WHATSAPP = '';
 var CRM_BASE_URL = 'https://jmgcapga.github.io/crm-troncoso/';
 
-function labelFormaPagoFondeo(fp) {
+// ════ PAGO MIXTO POR MONTO — efectivo + transferencia ════
+// "Mixto" ya no es solo una etiqueta: siempre se captura CUÁNTO va en efectivo (lo que hay que separar de la caja)
+// y el resto es transferencia. El corte descuenta de la caja SOLO el efectivo (salidaEsEfectivo): por eso un pago mixto
+// se guarda como dos salidas, la de efectivo y la de transferencia.
+var ncTotalActual = 0;          // total de la nota de crédito que se está capturando (lo pone recalcularNC)
+var entregandoFondeo = false;   // evita registrar dos veces la entrega de efectivo de un fondeo
+var MIXTO_FORMS = {
+  fnd: { select: 'fnd-pago', wrap: 'fnd-mixto-wrap', input: 'fnd-mixto-efectivo', info: 'fnd-mixto-info', total: function() { return (document.getElementById('fnd-monto') || {}).value; } },
+  gas: { select: 'flota-gas-pago', wrap: 'gas-mixto-wrap', input: 'gas-mixto-efectivo', info: 'gas-mixto-info', total: function() { return (document.getElementById('flota-gas-monto') || {}).value; } },
+  mec: { select: 'flota-mec-pago', wrap: 'mec-mixto-wrap', input: 'mec-mixto-efectivo', info: 'mec-mixto-info', total: function() { return (document.getElementById('flota-mec-costo') || {}).value; } },
+  nc:  { select: 'nc-forma-pago-liquidacion', wrap: 'nc-mixto-wrap', input: 'nc-mixto-efectivo', info: 'nc-mixto-info', total: function() { return ncTotalActual; } }
+};
+
+// total: monto de todo el pago · efectivoTxt: lo que se capturó como efectivo. Devuelve { ok, efectivo, transferencia, error }
+function mixtoDesglose(total, efectivoTxt) {
+  var t = redondearCentavos(parseFloat(total) || 0);
+  var ef = redondearCentavos(parseFloat(efectivoTxt) || 0);
+  var d = { total: t, efectivo: ef, transferencia: 0, ok: false, error: '' };
+  if(!(t > 0)) { d.error = 'Primero captura el monto total'; return d; }
+  if(!(ef > 0)) { d.error = 'Escribe cuánto va en efectivo'; return d; }
+  if(ef >= t) { d.error = 'El efectivo debe ser menor al total (si todo es efectivo, elige "Efectivo")'; return d; }
+  d.transferencia = redondearCentavos(t - ef);
+  d.ok = true;
+  return d;
+}
+function mixtoTextoInfo(d) {
+  if(!d.ok) return d.error ? '⚠️ ' + d.error : '';
+  return '✅ Separa 💵 ' + fmtMoney(d.efectivo) + ' en efectivo · 🏦 ' + fmtMoney(d.transferencia) + ' por transferencia';
+}
+// Muestra u oculta el campo de efectivo según la forma de pago elegida y dice cuánto separar
+function mixtoRefrescar(clave) {
+  var c = MIXTO_FORMS[clave];
+  if(!c) return;
+  var sel = document.getElementById(c.select), wrap = document.getElementById(c.wrap), info = document.getElementById(c.info);
+  if(!sel || !wrap) return;
+  var activo = sel.value === 'mixto' && !sel.disabled;
+  wrap.style.display = activo ? 'block' : 'none';
+  if(!activo) { if(info) info.textContent = ''; return; }
+  var d = mixtoDesglose(c.total(), (document.getElementById(c.input) || {}).value);
+  if(info) { info.style.color = d.ok ? '#15803D' : '#B45309'; info.textContent = mixtoTextoInfo(d); }
+}
+function mixtoLeer(clave, total) {
+  var c = MIXTO_FORMS[clave];
+  return mixtoDesglose(total !== undefined ? total : c.total(), (document.getElementById(c.input) || {}).value);
+}
+function mixtoLimpiar(clave) {
+  var c = MIXTO_FORMS[clave];
+  var el = c ? document.getElementById(c.input) : null;
+  if(el) el.value = '';
+  mixtoRefrescar(clave);
+}
+// Una salida mixta son DOS salidas: la de efectivo (sale de la caja) y la de transferencia (no)
+function mixtoSalidas(base, d) {
+  var ef = Object.assign({}, base, { monto: d.efectivo, formaPago: 'efectivo', parteMixto: 'efectivo' });
+  var tr = Object.assign({}, base, { monto: d.transferencia, formaPago: 'transferencia', parteMixto: 'transferencia', tipoLabel: (base.tipoLabel || '') + ' (parte por transferencia)' });
+  return [ef, tr];
+}
+function guardarSalidasMixto(salida, mx) {
+  if(mx && mx.ok) return Promise.all(mixtoSalidas(salida, mx).map(function(x){ return db.collection('salidas').add(x); }));
+  return db.collection('salidas').add(salida);
+}
+function avisoValidacion(msg) { var e = new Error(msg); e.validacion = true; return e; }
+
+// Efectivo real de un fondeo. 0 en un mixto viejo que no guardó el desglose.
+function fondeoEfectivoDe(f) {
+  if(f.formaPago === 'efectivo') return redondearCentavos(f.monto || 0);
+  if(f.formaPago === 'mixto') return redondearCentavos(f.montoEfectivo || 0);
+  return 0;
+}
+function fondeoLineaSeparar(f) {
+  var ef = fondeoEfectivoDe(f);
+  if(f.formaPago === 'mixto') {
+    if(!(ef > 0)) return '';
+    return '💵 Separa en efectivo: ' + fmtMoney(ef) + '\n🏦 El resto (' + fmtMoney(redondearCentavos((f.monto || 0) - ef)) + ') va por transferencia: no es tuyo.';
+  }
+  return '💵 Separa en efectivo: ' + fmtMoney(ef);
+}
+// Efectivo real de una nota de crédito (devolución). Una NC mixta vieja sin desglose sigue sin generar salida, como antes.
+function ncEfectivoDe(nc) {
+  if(nc.tipo === 'credito_proxima') return 0;
+  if(nc.formaPago === 'efectivo') return redondearCentavos(nc.total || 0);
+  if(nc.formaPago === 'mixto') return redondearCentavos(nc.montoEfectivo || 0);
+  return 0;
+}
+
+function labelFormaPagoFondeo(fp, f) {
+  if(fp === 'mixto' && f && f.montoEfectivo > 0) return '🔀 Mixto — 💵 ' + fmtMoney(f.montoEfectivo) + ' efectivo + 🏦 ' + fmtMoney(redondearCentavos((f.monto || 0) - f.montoEfectivo)) + ' transferencia';
   return fp === 'efectivo' ? '💵 Efectivo' :
     fp === 'transferencia' ? '🏦 Transferencia' :
     fp === 'tarjeta_nu' ? '💜 Tarjeta Nu (Morada)' :
@@ -9285,6 +9408,12 @@ function solicitarFondeo() {
   var urgente = document.getElementById('fnd-urgente').value === 'si';
   var rs = document.getElementById('fnd-rs').value;
   if(!monto || !motivo) { showToast('⚠️ Ingresa monto y motivo'); return; }
+  var formaPagoFnd = document.getElementById('fnd-pago').value;
+  var mxFnd = null;   // pago mixto: cuánto va en efectivo (lo que Viridiana separa) y cuánto por transferencia
+  if(formaPagoFnd === 'mixto') {
+    mxFnd = mixtoLeer('fnd', monto);
+    if(!mxFnd.ok) { showToast('⚠️ Pago mixto: ' + mxFnd.error); return; }
+  }
 
   var folioStr = 'FND-' + String(folioFondeoActual).padStart(3,'0');
   var fondeo = {
@@ -9295,7 +9424,9 @@ function solicitarFondeo() {
     motivo: motivo,
     monto: monto,
     urgente: urgente,
-    formaPago: document.getElementById('fnd-pago').value,
+    formaPago: formaPagoFnd,
+    montoEfectivo: mxFnd ? mxFnd.efectivo : (formaPagoFnd === 'efectivo' ? monto : 0),
+    montoTransferencia: mxFnd ? mxFnd.transferencia : (formaPagoFnd === 'transferencia' ? monto : 0),
     razonSocial: rs,
     rsNombre: RAZONES[rs].nombre,
     status: 'pendiente',
@@ -9316,6 +9447,7 @@ function solicitarFondeo() {
     document.getElementById('fnd-monto').value = '';
     document.getElementById('fnd-motivo').value = '';
     document.getElementById('fnd-urgente').value = 'no';
+    mixtoLimpiar('fnd');
     renderFondeosPropios();
   }
 
@@ -9352,7 +9484,7 @@ function abrirWhatsAppSolicitudFondeo(fondeo) {
     '👤 Solicitante: '+fondeo.solicitadoPor+'\n'+
     '💵 Monto: '+fmtMoney(fondeo.monto)+'\n'+
     '📝 Motivo: '+fondeo.motivo+'\n'+
-    '💳 Forma de pago: '+labelFormaPagoFondeo(fondeo.formaPago)+'\n'+
+    '💳 Forma de pago: '+labelFormaPagoFondeo(fondeo.formaPago, fondeo)+'\n'+
     '📅 Fecha: '+fechaTexto+
     (fondeo.urgente ? '\n🔴 URGENTE' : '');
   // Solo José Manuel (Director) aprueba: su mensaje lleva los links. El de Viridiana NO los lleva (el link registra la aprobación a nombre de José Manuel).
@@ -9360,7 +9492,9 @@ function abrirWhatsAppSolicitudFondeo(fondeo) {
     '\n\nToca para responder:\n'+
     '✅ APROBAR → '+urlAprobar+'\n'+
     '❌ RECHAZAR → '+urlRechazar;
+  var lineaSep = fondeoLineaSeparar(fondeo);
   var msgViri = cuerpo +
+    (lineaSep ? '\n\n' + lineaSep : '') +
     '\n\n⏳ Pendiente de aprobación de José Manuel.\n'+
     'Cuando la apruebe te llega el aviso para preparar el efectivo.';
   var urlJM = 'https://wa.me/'+JOSE_MANUEL_WHATSAPP+'?text='+encodeURIComponent(msgJM);
@@ -9452,10 +9586,10 @@ function notificarViridianaFondeo(fondeo) {
     '📋 Folio: '+fondeo.folio+'\n'+
     '👤 Solicitó: '+fondeo.solicitadoPor+'\n'+
     '💵 Monto: '+fmtMoney(fondeo.monto)+'\n'+
-    '💳 Forma de pago: '+labelFormaPagoFondeo(fondeo.formaPago)+'\n'+
+    '💳 Forma de pago: '+labelFormaPagoFondeo(fondeo.formaPago, fondeo)+'\n'+
     '📝 Motivo: '+fondeo.motivo+'\n'+
     '✅ Aprobó: '+fondeo.aprobadoPor+'\n\n'+
-    'Por favor prepara el efectivo.';
+    (fondeoLineaSeparar(fondeo) || 'Por favor prepara el efectivo.');
   wspAbrir('https://wa.me/'+VIRIDIANA_WHATSAPP+'?text='+encodeURIComponent(msg));
   if(fondeo._docId && db) {
     db.collection('fondeos').doc(fondeo._docId).update({ whatsappViriEnviado: true }).catch(function(e){ console.log(e); });
@@ -9473,7 +9607,7 @@ function renderFondeosPendientesJM() {
       '<div><strong style="font-size:14px;">'+f.folio+(f.urgente?' 🔴 URGENTE':'')+'</strong><br><span style="font-size:11px;color:var(--suave);">'+f.solicitadoPor+' · '+f.fecha+'</span></div>'+
       '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:22px;color:var(--naranja);">'+fmtMoney(f.monto)+'</div></div>'+
       '<div style="font-size:12px;color:var(--suave);margin-bottom:10px;">'+f.motivo+'</div>'+
-      '<div style="font-size:11px;color:var(--suave);margin-bottom:10px;">'+f.rsNombre+' · '+labelFormaPagoFondeo(f.formaPago)+'</div>'+
+      '<div style="font-size:11px;color:var(--suave);margin-bottom:10px;">'+f.rsNombre+' · '+labelFormaPagoFondeo(f.formaPago, f)+'</div>'+
       '<div style="display:flex;gap:8px;">'+
       '<button class="btn btn-naranja" onclick="aprobarRechazarFondeoCRM(\''+f._docId+'\',\'aprobado\')" style="flex:1;">✅ APROBAR</button>'+
       '<button class="btn btn-gris" onclick="aprobarRechazarFondeoCRM(\''+f._docId+'\',\'rechazado\')" style="flex:1;background:#FEE2E2;color:#DC2626;">❌ RECHAZAR</button>'+
@@ -9528,7 +9662,7 @@ function renderHistorialFondeosJM() {
     var statusColor = f.status==='aprobado'?'#22C55E':'#EF4444';
     var statusLabel = f.status==='aprobado'?'✅ Aprobado':'❌ Rechazado';
     return '<div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border-bottom:1px solid #F0EDE8;">'+
-      '<div><strong style="font-size:13px;">'+f.folio+' · '+f.solicitadoPor+'</strong><br><span style="font-size:11px;color:var(--suave);">'+f.fecha+' · '+f.motivo+' · '+labelFormaPagoFondeo(f.formaPago)+'</span></div>'+
+      '<div><strong style="font-size:13px;">'+f.folio+' · '+f.solicitadoPor+'</strong><br><span style="font-size:11px;color:var(--suave);">'+f.fecha+' · '+f.motivo+' · '+labelFormaPagoFondeo(f.formaPago, f)+'</span></div>'+
       '<div style="text-align:right;"><div style="font-family:\'Bebas Neue\',sans-serif;font-size:18px;">'+fmtMoney(f.monto)+'</div>'+
       '<span style="font-size:10px;font-weight:700;color:'+statusColor+';">'+statusLabel+'</span></div></div>';
   }).join('') : '<div style="padding:12px;color:var(--suave);font-size:12px;">Sin historial</div>';
@@ -9539,6 +9673,22 @@ function renderHistorialFondeosJM() {
 // Antes se mostraban TODOS los fondeos aprobados sin importar su forma de
 // pago (transferencia, tarjeta...) y todos pedían "prepara el efectivo" —
 // por eso Viridiana los veía todos como si fueran en efectivo.
+// Lo que Viridiana tiene que separar de la caja para un fondeo
+function fondeoBloqueEfectivoViri(f) {
+  var ef = fondeoEfectivoDe(f);
+  if(f.formaPago === 'mixto' && !(ef > 0)) {
+    return '<div style="background:#FEF3C7;border:1.5px solid #F59E0B;border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:12px;color:#92400E;">' +
+      '⚠️ Este fondeo mixto es anterior y no trae el desglose. Escribe cuánto entregas en efectivo (el resto va por transferencia):' +
+      '<input type="number" id="fnd-viri-ef-' + f._docId + '" min="0" step="0.01" placeholder="Efectivo $" style="width:100%;margin-top:6px;border:1.5px solid #D8D0C8;border-radius:8px;padding:8px 10px;font-size:14px;"></div>';
+  }
+  var resto = redondearCentavos((f.monto || 0) - ef);
+  return '<div style="background:#F0FFF4;border:2px solid #22C55E;border-radius:8px;padding:10px 12px;margin-bottom:10px;">' +
+    '<div style="font-size:11px;font-weight:700;color:#15803D;">💵 SEPARA EN EFECTIVO</div>' +
+    '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:28px;color:#15803D;line-height:1.1;">' + fmtMoney(ef) + '</div>' +
+    (f.formaPago === 'mixto' ? '<div style="font-size:11px;color:var(--suave);margin-top:2px;">🏦 ' + fmtMoney(resto) + ' va por transferencia (no sale de tu caja)</div>' : '') +
+    '</div>';
+}
+
 function renderFondeosAprobadosViri() {
   var list = document.getElementById('fondeos-lista-viri');
   var pendientesEntrega = fondeos.filter(function(f){
@@ -9551,7 +9701,8 @@ function renderFondeosAprobadosViri() {
       '<div><strong style="font-size:14px;">'+f.folio+'</strong><br><span style="font-size:11px;color:var(--suave);">'+f.solicitadoPor+' · '+f.fecha+' · '+f.rsNombre+'</span></div>'+
       '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:22px;color:var(--naranja);">'+fmtMoney(f.monto)+'</div></div>'+
       '<div style="font-size:12px;color:var(--suave);margin-bottom:4px;">'+f.motivo+'</div>'+
-      '<div style="font-size:11px;color:var(--suave);margin-bottom:10px;">'+labelFormaPagoFondeo(f.formaPago)+'</div>'+
+      '<div style="font-size:11px;color:var(--suave);margin-bottom:10px;">'+labelFormaPagoFondeo(f.formaPago, f)+'</div>'+
+      fondeoBloqueEfectivoViri(f)+
       '<button class="btn btn-naranja" onclick="marcarEfectivoEntregado(\''+f._docId+'\')" style="width:100%;">✅ Efectivo entregado</button>'+
       '</div>';
   }).join('');
@@ -9562,28 +9713,44 @@ function renderHistorialFondeosViri() {
   var entregados = fondeos.filter(function(f){ return f.efectivoEntregado; });
   hist.innerHTML = entregados.length ? entregados.slice(0,30).map(function(f){
     return '<div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border-bottom:1px solid #F0EDE8;">'+
-      '<div><strong style="font-size:13px;">'+f.folio+' · '+f.solicitadoPor+'</strong><br><span style="font-size:11px;color:var(--suave);">'+f.fecha+' · '+f.rsNombre+' · '+labelFormaPagoFondeo(f.formaPago)+'</span></div>'+
+      '<div><strong style="font-size:13px;">'+f.folio+' · '+f.solicitadoPor+'</strong><br><span style="font-size:11px;color:var(--suave);">'+f.fecha+' · '+f.rsNombre+' · '+labelFormaPagoFondeo(f.formaPago, f)+'</span></div>'+
       '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:18px;color:var(--naranja);">'+fmtMoney(f.monto)+'</div></div>';
   }).join('') : '<div style="padding:12px;color:var(--suave);font-size:12px;">Sin historial</div>';
 }
 
 function marcarEfectivoEntregado(docId) {
-  if(!db) return;
+  if(!db || entregandoFondeo) return;
+  entregandoFondeo = true;
   db.collection('fondeos').doc(docId).get().then(function(doc){
-    if(!doc.exists) return;
+    if(!doc.exists) throw avisoValidacion('No se encontró el fondeo');
     var f = doc.data();
-    return db.collection('fondeos').doc(docId).update({
+    if(f.efectivoEntregado) throw avisoValidacion('Este fondeo ya estaba marcado como entregado');
+    // Solo la parte en EFECTIVO sale de la caja; la transferencia no es de Viridiana ni se descuenta del corte
+    var ef = fondeoEfectivoDe(f);
+    var extra = {};
+    if(f.formaPago === 'mixto' && !(ef > 0)) {
+      var inp = document.getElementById('fnd-viri-ef-' + docId);
+      var d = mixtoDesglose(f.monto, inp ? inp.value : '');
+      if(!d.ok) throw avisoValidacion(d.error + ' (cuánto entregas en efectivo)');
+      ef = d.efectivo;
+      extra = { montoEfectivo: d.efectivo, montoTransferencia: d.transferencia };
+    }
+    if(!(ef > 0)) throw avisoValidacion('Este fondeo no lleva efectivo');
+    var cambios = Object.assign({
       efectivoEntregado: true,
       timestampEntrega: Date.now(),
-      entregadoPor: currentUser ? currentUser.name : 'Viridiana'
-    }).then(function(){
+      entregadoPor: currentUser ? currentUser.name : 'Viridiana',
+      efectivoEntregadoMonto: ef
+    }, extra);
+    return db.collection('fondeos').doc(docId).update(cambios).then(function(){
       var salida = {
         fecha: fechaISOLocal(),   // el efectivo sale hoy, no el día en que se pidió el fondeo (si no, caía en un cierre ya hecho)
         timestamp: Date.now(),
         tipo: 'fondo',
         tipoLabel: '💵 Fondo a operación',
-        monto: f.monto,
-        concepto: f.folio + ' — ' + f.motivo,
+        monto: ef,
+        formaPago: 'efectivo',
+        concepto: f.folio + ' — ' + f.motivo + (ef < redondearCentavos(f.monto || 0) ? ' (parte en efectivo; ' + fmtMoney(redondearCentavos((f.monto || 0) - ef)) + ' por transferencia)' : ''),
         rs: f.razonSocial,
         rsNombre: f.rsNombre,
         factura: 'no',
@@ -9596,7 +9763,10 @@ function marcarEfectivoEntregado(docId) {
   }).then(function(){
     showToast('✅ Efectivo entregado y registrado en salidas');
     cargarFondeos().then(iniciarFondeos);
-  }).catch(function(e){ console.log(e); showToast('⚠️ Error al registrar entrega'); });
+  }).catch(function(e){
+    if(e && e.validacion) showToast('⚠️ ' + e.message);
+    else { console.log(e); showToast('⚠️ Error al registrar entrega'); }
+  }).then(function(){ entregandoFondeo = false; });
 }
 
 // ════ FONDEOS — vista de solo estatus (Ivette y otros) ════
@@ -9607,7 +9777,7 @@ function renderFondeosStatus() {
     var statusColor = f.status==='aprobado'?'#22C55E':f.status==='rechazado'?'#EF4444':'#F59E0B';
     var statusLabel = f.status==='aprobado'?'✅ Aprobado':f.status==='rechazado'?'❌ Rechazado':'⏳ Pendiente';
     return '<div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border-bottom:1px solid #F0EDE8;">'+
-      '<div><strong style="font-size:13px;">'+f.folio+' · '+f.solicitadoPor+'</strong><br><span style="font-size:11px;color:var(--suave);">'+f.fecha+' · '+f.motivo+' · '+labelFormaPagoFondeo(f.formaPago)+'</span></div>'+
+      '<div><strong style="font-size:13px;">'+f.folio+' · '+f.solicitadoPor+'</strong><br><span style="font-size:11px;color:var(--suave);">'+f.fecha+' · '+f.motivo+' · '+labelFormaPagoFondeo(f.formaPago, f)+'</span></div>'+
       '<div style="text-align:right;"><div style="font-family:\'Bebas Neue\',sans-serif;font-size:18px;">'+fmtMoney(f.monto)+'</div>'+
       '<span style="font-size:10px;font-weight:700;color:'+statusColor+';">'+statusLabel+'</span></div></div>';
   }).join('');
@@ -10320,10 +10490,12 @@ function renderCuentasPagarProveedor(proveedorId, cuentas) {
         (vencido ? '⚠️ Vencido: ' : 'Vence: ') + (venc || '—') + ' · Total: ' + fmtMoney(c.total||0) +
       '</div>' +
       '<div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;">' +
-        '<select id="pcp-metodo-' + c._docId + '" style="border:1.5px solid var(--borde);border-radius:8px;padding:7px 6px;font-size:12px;"><option value="efectivo">💵 Efectivo</option><option value="transferencia">🏦 Transferencia</option><option value="tarjeta">💳 Tarjeta</option></select>' +
-        '<input type="number" id="pcp-abono-' + c._docId + '" placeholder="Monto a abonar" min="0" step="0.01" style="flex:1;min-width:100px;border:1.5px solid var(--borde);border-radius:8px;padding:7px 9px;font-family:\'Barlow\',sans-serif;font-size:12px;">' +
+        '<select id="pcp-metodo-' + c._docId + '" onchange="abonoMixtoRefrescar(\'' + c._docId + '\')" style="border:1.5px solid var(--borde);border-radius:8px;padding:7px 6px;font-size:12px;"><option value="efectivo">💵 Efectivo</option><option value="transferencia">🏦 Transferencia</option><option value="tarjeta">💳 Tarjeta</option><option value="mixto">🔀 Mixto (efectivo + transferencia)</option></select>' +
+        '<input type="number" id="pcp-abono-' + c._docId + '" oninput="abonoMixtoRefrescar(\'' + c._docId + '\')" placeholder="Monto a abonar" min="0" step="0.01" style="flex:1;min-width:100px;border:1.5px solid var(--borde);border-radius:8px;padding:7px 9px;font-family:\'Barlow\',sans-serif;font-size:12px;">' +
+        '<input type="number" id="pcp-ef-' + c._docId + '" placeholder="💵 Efectivo $" min="0" step="0.01" oninput="abonoMixtoRefrescar(\'' + c._docId + '\')" style="display:none;flex:1;min-width:110px;border:1.5px solid var(--borde);border-radius:8px;padding:7px 9px;font-family:\'Barlow\',sans-serif;font-size:12px;">' +
         '<button class="btn btn-naranja" onclick="abonarCuentaPagarFicha(\'' + c._docId + '\',\'' + proveedorId + '\')" style="font-size:11px;padding:7px 12px;">💸 Abonar</button>' +
         (esDirector ? '<button class="btn btn-gris" style="font-size:11px;padding:7px 12px;background:#FEE2E2;color:#DC2626;" onclick="eliminarCuentaPagar(\'' + c._docId + '\',\'' + proveedorId + '\')">🗑️ Eliminar</button>' : '') +
+      '<div id="pcp-info-' + c._docId + '" style="display:none;flex-basis:100%;font-size:11px;font-weight:700;margin-top:2px;"></div>' +
       '</div>' +
     '</div>';
   }).join('');
@@ -10336,13 +10508,32 @@ function renderCuentasPagarProveedor(proveedorId, cuentas) {
   '</div>';
 }
 
+function abonoMixtoRefrescar(docId) {
+  var sel = document.getElementById('pcp-metodo-' + docId), inp = document.getElementById('pcp-ef-' + docId), info = document.getElementById('pcp-info-' + docId);
+  if(!sel || !inp || !info) return;
+  var activo = sel.value === 'mixto';
+  inp.style.display = activo ? '' : 'none';
+  info.style.display = activo ? 'block' : 'none';
+  if(!activo) { info.textContent = ''; return; }
+  var d = mixtoDesglose((document.getElementById('pcp-abono-' + docId) || {}).value, inp.value);
+  info.style.color = d.ok ? '#15803D' : '#B45309';
+  info.textContent = mixtoTextoInfo(d);
+}
+
 function abonarCuentaPagarFicha(docId, proveedorId) {
   if(!puedeEditarProveedoresDir()) { showToast('⚠️ Sin permisos'); return; }
   var input = document.getElementById('pcp-abono-' + docId);
   var monto = parseFloat(input ? input.value : '');
   if(!(monto > 0)) { showToast('⚠️ Ingresa un monto válido'); return; }
   var metodoEl = document.getElementById('pcp-metodo-' + docId);
-  registrarAbonoProveedor(docId, monto, metodoEl ? metodoEl.value : 'efectivo').then(function(){ cargarCuentasPagarProveedor(proveedorId); });
+  var metodo = metodoEl ? metodoEl.value : 'efectivo';
+  var mx = null;
+  if(metodo === 'mixto') {
+    var efEl = document.getElementById('pcp-ef-' + docId);
+    mx = mixtoDesglose(monto, efEl ? efEl.value : '');
+    if(!mx.ok) { showToast('⚠️ Pago mixto: ' + mx.error); return; }
+  }
+  registrarAbonoProveedor(docId, monto, metodo, mx).then(function(){ cargarCuentasPagarProveedor(proveedorId); });
 }
 
 function eliminarCuentaPagar(docId, proveedorId) {
@@ -17020,11 +17211,17 @@ function guardarGasolinaFlota(){
   var estacion = document.getElementById('flota-gas-estacion').value.trim();
   var formaPago = document.getElementById('flota-gas-pago').value;
   if(!unidad || !litros || !monto){ showToast('⚠️ Completa unidad, litros y monto'); return; }
+  var mxGas = null;   // pago mixto: cuánto va en efectivo
+  if(formaPago === 'mixto') {
+    mxGas = mixtoLeer('gas', monto);
+    if(!mxGas.ok) { showToast('⚠️ Pago mixto: ' + mxGas.error); return; }
+  }
   var operador = currentUser ? currentUser.name : '';
   var fecha = fechaISOLocal();
   var gasolina = {
     unidad: unidad, operador: operador, fecha: fecha, timestamp: Date.now(),
     litros: litros, monto: monto, estacion: estacion, formaPago: formaPago,
+    montoEfectivo: mxGas ? mxGas.efectivo : 0, montoTransferencia: mxGas ? mxGas.transferencia : 0,
     fotoTicketBase64: window._flotaFototicket || null,
     registradoPor: operador
   };
@@ -17037,9 +17234,10 @@ function guardarGasolinaFlota(){
       factura: 'pendiente', registradoPor: operador, status: 'aprobado',
       gasolinaId: ref.id
     };
-    return db.collection('salidas').add(salida);
+    return guardarSalidasMixto(salida, mxGas);
   }).then(function(){
     showToast('✅ Gasolina registrada — ' + fmtMoney(monto));
+    mixtoLimpiar('gas');
     ['flota-gas-litros','flota-gas-monto','flota-gas-estacion'].forEach(function(id){ document.getElementById(id).value=''; });
     var prev = document.getElementById('flota-foto-preview-ticket'); prev.style.display='none'; prev.src='';
     window._flotaFototicket = null;
@@ -17141,7 +17339,14 @@ function guardarTrabajoMecanico(){
   var unidad = document.getElementById('flota-mec-unidad').value;
   if(!descripcion || !costo){ showToast('⚠️ Describe el gasto e ingresa el monto'); return; }
   if(!esGeneral && !unidad){ showToast('⚠️ Selecciona unidad o marca "Aplica a todas las unidades"'); return; }
+  var mxMec = null;   // pago mixto: cuánto va en efectivo
+  if(formaPago === 'mixto') {
+    mxMec = mixtoLeer('mec', costo);
+    if(!mxMec.ok) { showToast('⚠️ Pago mixto: ' + mxMec.error); return; }
+  }
   var trabajo = { tipo: tipo, descripcion: descripcion, costo: costo, formaPago: formaPago, fecha: fecha, timestamp: Date.now(), registradoPor: currentUser ? currentUser.name : '' };
+  trabajo.montoEfectivo = mxMec ? mxMec.efectivo : 0;
+  trabajo.montoTransferencia = mxMec ? mxMec.transferencia : 0;
   if(esGeneral){
     trabajo.unidadId = 'general';
     trabajo.unidadNombre = 'Flota general';
@@ -17158,9 +17363,10 @@ function guardarTrabajoMecanico(){
       factura: 'no', registradoPor: trabajo.registradoPor, status: 'aprobado',
       mantenimientoId: ref.id
     };
-    return db.collection('salidas').add(salida);
+    return guardarSalidasMixto(salida, mxMec);
   }).then(function(){
     showToast('✅ Gasto registrado');
+    mixtoLimpiar('mec');
     document.getElementById('flota-mec-desc').value = '';
     document.getElementById('flota-mec-costo').value = '';
     document.getElementById('flota-gasto-general').checked = false;
