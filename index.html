@@ -2846,6 +2846,22 @@ function vigenciaCotizacion(cot) {
   return { texto: texto, marcas: marcas, mixta: hayAC && hayOtros };
 }
 
+// Cuenta bancaria PRINCIPAL de la razón social de la cotización (la que se le manda al cliente para pagar).
+// Sale de razonesSocialesCache (colección razones_sociales de Firestore): los datos bancarios NO viven en el código público.
+function cuentaPagoDeCotizacion(cot) {
+  var emisor = razonesSocialesCache[(cot && cot.rs) || 'JMG'] || {};
+  var cuentas = emisor.cuentas || [];
+  var principal = cuentas.find(function(c){ return c.principal; }) || cuentas[0];
+  return principal ? { emisor: emisor, cuenta: principal } : null;
+}
+// Corre fn() de inmediato si las cuentas ya están cargadas (caso normal: se precargan al entrar).
+// Si no, reserva la ventana de WhatsApp con este mismo toque y carga las cuentas antes de abrir el chat.
+function conCuentasCotizacion(cot, fn) {
+  if(cuentaPagoDeCotizacion(cot)) { fn(); return; }
+  wspReservar();
+  cargarRazonesSociales(function(){ fn(); });
+}
+
 // Cotización "rápida": es el mensaje de WhatsApp que se le manda al cliente. Formal y con precio unitario por renglón.
 function mensajeCotizacionWA(cot) {
   var vig = vigenciaCotizacion(cot);
@@ -2865,6 +2881,18 @@ function mensajeCotizacionWA(cot) {
   }
   totales += '💰 *TOTAL: ' + fmtMoney(parseFloat(cot.total) || 0) + '*';
   var nombre = (cot.cliente && cot.cliente !== 'Público General') ? cot.cliente : '';
+  var pago = cuentaPagoDeCotizacion(cot);
+  var bloquePago = '';
+  if(pago) {
+    bloquePago = '💳 *DATOS PARA PAGAR SU PEDIDO*\n' +
+      'Banco: ' + (pago.cuenta.banco || '') + '\n' +
+      'Titular: ' + (pago.emisor.razonSocial || '') + '\n' +
+      (pago.cuenta.cuenta ? 'Cuenta: ' + pago.cuenta.cuenta + '\n' : '') +
+      (pago.cuenta.clabe ? 'CLABE: ' + pago.cuenta.clabe + '\n' : '') +
+      'Referencia: COT-' + String(cot.folio).padStart(3,'0') + '\n\n';
+  } else {
+    showToast('⚠️ No hay cuenta bancaria registrada para ' + ((cot && cot.rs) || 'JMG') + ': la cotización sale SIN datos de pago');
+  }
 
   return '📋 *COTIZACIÓN' + (cot.editadoEl ? ' ACTUALIZADA' : '') + ' — MATERIALES TRONCOSO*\n' +
     'Folio: COT-' + String(cot.folio).padStart(3,'0') + (cot.fecha ? '  ·  ' + cot.fecha : '') + '\n' +
@@ -2872,7 +2900,9 @@ function mensajeCotizacionWA(cot) {
     'Estimado(a) ' + (nombre ? '*' + nombre + '*' : 'cliente') + ', con gusto le enviamos la cotización solicitada:\n\n' +
     '📦 *Detalle:*\n' + lineas + '\n\n' +
     totales + '\n\n' +
-    '🕒 *Vigencia:* ' + vig.texto + '\n' +
+    '🕒 *Vigencia:* ' + vig.texto + '\n\n' +
+    bloquePago +
+    '⚠️ *Para procesar su pedido es necesario pagarlo.* Envíenos su comprobante de pago por este medio.\n' +
     'Para confirmar su pedido responda *SÍ*.\n' +
     '\n' + POLITICAS_ENTREGA + '\n\n' +
     '📞 5555906802 / 5591800148\n' +
@@ -3046,11 +3076,12 @@ function mostrarBtnEnviarCotizacionWA(cot) {
     btn.onmouseout = function() { btn.style.transform = 'scale(1)'; };
 
     btn.onclick = function() {
-      var msg = mensajeCotizacionWA(cot);
       var tel = String(cot.clienteTel).replace(/\D/g,'');
       var num = tel.indexOf('52') === 0 ? tel : '52' + tel;
-      wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(msg));
       container.remove();
+      conCuentasCotizacion(cot, function(){
+        wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(mensajeCotizacionWA(cot)));
+      });
     };
     container.appendChild(btn);
   }
@@ -3224,6 +3255,7 @@ function entrarComo(id){
     currentUser = u;
     currentPin = id;
     cargarContactosStaff();
+    if(puedeCompartirDatosPago()) cargarRazonesSociales();   // cuentas listas para las cotizaciones por WhatsApp
     document.getElementById('login-screen').style.display = 'none';
     document.getElementById('app').style.display = 'block';
     document.getElementById('hdr-user').textContent = u.name + ' · ' + u.role;
@@ -6406,10 +6438,11 @@ function imprimirCotizacionFormalDesdeSeg(docId) {
 function reenviarCotizacionCompletaWA(docId) {
   var cot = cotizaciones.find(function(c){ return (c._docId||c.folio) == docId; });
   if(!cot) return;
-  var msg = mensajeCotizacionWA(cot);
   var tel = cot.clienteTel.replace(/[^0-9]/g,'');
   var num = tel.indexOf('52') === 0 ? tel : '52' + tel;
-  wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(msg));
+  conCuentasCotizacion(cot, function(){
+    wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(mensajeCotizacionWA(cot)));
+  });
 }
 function cambiarStatus(docId, status) {
   const idx = cotizaciones.findIndex(c => (c._docId||c.folio) == docId);
