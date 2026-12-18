@@ -278,6 +278,7 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
     <div class="hdr-user" id="hdr-user"></div>
     <button class="hdr-out turno-chip" id="turno-chip" onclick="turnoToqueChip()" style="display:none"></button>
     <button class="hdr-out" id="wsp-btn-modo" onclick="wspElegirModo()" title="Cómo abrir WhatsApp en esta computadora" aria-label="Cómo abrir WhatsApp en esta computadora">💬</button>
+    <button class="hdr-out" id="btn-cuentas-hdr" onclick="abrirCuentasParaCobrar()" title="Cuentas bancarias para compartir con clientes" aria-label="Cuentas bancarias para compartir con clientes" style="display:none">🏦 Cuentas</button>
     <button class="hdr-out" onclick="abrirCambiarPin()" title="Cambiar mi PIN" aria-label="Cambiar mi PIN">🔑</button>
     <button class="hdr-out" onclick="intentarSalir()">Salir</button>
   </div>
@@ -3078,7 +3079,6 @@ function mostrarBtnEnviarCotizacionWA(cot) {
     btn.onclick = function() {
       var tel = String(cot.clienteTel).replace(/\D/g,'');
       var num = tel.indexOf('52') === 0 ? tel : '52' + tel;
-      container.remove();
       conCuentasCotizacion(cot, function(){
         wspAbrir('https://wa.me/' + num + '?text=' + encodeURIComponent(mensajeCotizacionWA(cot)));
       });
@@ -3094,12 +3094,15 @@ function mostrarBtnEnviarCotizacionWA(cot) {
   btnFormal.onclick = function() { imprimirCotizacionFormal(cot); };
   container.appendChild(btnFormal);
 
-  document.body.appendChild(container);
+  // Se quedan hasta que los ocultes o salgas de Cotización/Seguimiento (así se puede reenviar si el chat no abrió)
+  var btnOcultar = document.createElement('button');
+  btnOcultar.textContent = '✕ Ocultar';
+  btnOcultar.style.cssText = 'background:transparent;color:#6B6560;border:1px solid #C9C2BA;padding:5px 12px;'+
+    'border-radius:8px;font-family:Barlow,sans-serif;font-size:11px;font-weight:700;cursor:pointer;';
+  btnOcultar.onclick = function() { container.remove(); };
+  container.appendChild(btnOcultar);
 
-  // Auto-remover en 30 segundos
-  setTimeout(function() {
-    if(container.parentNode) container.remove();
-  }, 30000);
+  document.body.appendChild(container);
 }
 
 // Normaliza el status del pedido — tolera mayúsculas/espacios/valores heredados del Sistema Troncoso
@@ -3125,6 +3128,8 @@ let filtroSeg = 'todas';
 let prodIdx = 0;
 let cotEditando = null;   // cotización que se está editando (null = cotización nueva)
 let cotGuardandoEdicion = false;
+let cotGuardandoNueva = false;      // evita guardar dos veces la misma cotización nueva con un doble toque
+let cotRecienGuardadaId = null;     // _docId de la cotización que acaba de guardarse y sigue abierta para editarla
 let clientesCargados = false;
 var productos = [], inventarioCache = [];
 var productosIndex = Object.create(null);
@@ -3256,6 +3261,8 @@ function entrarComo(id){
     currentPin = id;
     cargarContactosStaff();
     if(puedeCompartirDatosPago()) cargarRazonesSociales();   // cuentas listas para las cotizaciones por WhatsApp
+    var btnCuentasHdr = document.getElementById('btn-cuentas-hdr');
+    if(btnCuentasHdr) btnCuentasHdr.style.display = puedeCompartirDatosPago() ? '' : 'none';
     document.getElementById('login-screen').style.display = 'none';
     document.getElementById('app').style.display = 'block';
     document.getElementById('hdr-user').textContent = u.name + ' · ' + u.role;
@@ -3338,6 +3345,7 @@ function logout(){
   if(typeof detenerBandejaWA === 'function') detenerBandejaWA();
   alertasEntregaConteo = null;
   quitarBadgeAlertasPedidos();   // el ! de la sesión anterior no debe quedarse para el siguiente usuario
+  try { resetFormularioCotizacion(); } catch(e) { console.log(e); }   // la cotización abierta y sus botones de envío no pasan al siguiente usuario
   pinBuf=''; currentUser=null; currentPin=null;
   try { firebase.auth().signOut(); } catch(e) { console.log(e); }
   document.getElementById('app').style.display='none';
@@ -3666,6 +3674,86 @@ async function compartirDatosPago(rsCodigo, folio, clienteNombre, clienteTel, mo
   var num = tel ? (tel.indexOf('52') === 0 ? tel : '52' + tel) : '';
   var url = num ? ('https://wa.me/' + num + '?text=' + encodeURIComponent(msg)) : ('https://api.whatsapp.com/send?text=' + encodeURIComponent(msg));
   wspAbrir(url);
+}
+
+// ════ CUENTAS PARA COBRAR — Ventas y Compras las copian o las mandan por WhatsApp sin abrir Fiscal ════
+// Muestra SOLO banco, titular, cuenta y CLABE de cada razón social (nada de RFC, comisiones ni constancias fiscales).
+// Los datos salen de razonesSocialesCache (colección razones_sociales de Firestore); nada vive en el código público.
+function mensajeDatosPagoWA(emisor, cuenta) {
+  return '💳 *DATOS DE PAGO — MATERIALES TRONCOSO*\n\n' +
+    'Banco: ' + (cuenta.banco || '') + '\n' +
+    'Titular: ' + (emisor.razonSocial || '') + '\n' +
+    (cuenta.cuenta ? 'Cuenta: ' + cuenta.cuenta + '\n' : '') +
+    (cuenta.clabe ? 'CLABE: ' + cuenta.clabe + '\n' : '') +
+    '\n📞 5555906802';
+}
+function urlDatosPagoWA(codigo, i) {
+  var emisor = razonesSocialesCache[codigo] || {};
+  var cuenta = (emisor.cuentas || [])[i];
+  if(!cuenta) return '';
+  return 'https://api.whatsapp.com/send?text=' + encodeURIComponent(mensajeDatosPagoWA(emisor, cuenta));
+}
+function abrirCuentasParaCobrar() {
+  if(!puedeCompartirDatosPago()) return;
+  var existente = document.getElementById('modal-cuentas-cobrar');
+  if(existente) existente.remove();
+  var m = document.createElement('div');
+  m.id = 'modal-cuentas-cobrar';
+  m.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(0,0,0,0.85);display:flex;align-items:flex-start;justify-content:center;padding:12px;overflow-y:auto;';
+  m.innerHTML =
+    '<div style="background:#fff;border-radius:16px;padding:20px;width:100%;max-width:460px;margin:auto;">' +
+      '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:24px;letter-spacing:1px;color:#1A1A1A;">🏦 CUENTAS PARA COBRAR</div>' +
+      '<div style="font-size:12px;color:#6B6560;margin-bottom:12px;">Toca 📱 para mandarlas por WhatsApp o 📋 para copiarlas. ⭐ es la cuenta principal.</div>' +
+      '<div id="cuentas-banco-lista"><div style="font-size:12px;color:#6B6560;">Cargando cuentas...</div></div>' +
+      '<button onclick="document.getElementById(\'modal-cuentas-cobrar\').remove()" class="btn btn-gris" style="width:100%;margin-top:6px;">Cerrar</button>' +
+    '</div>';
+  document.body.appendChild(m);
+  if(Object.keys(razonesSocialesCache).length) cuentasCobrarPintar();
+  cargarRazonesSociales(cuentasCobrarPintar);   // se refresca por si Dirección cambió una cuenta
+}
+function cuentasCobrarPintar() {
+  var cont = document.getElementById('cuentas-banco-lista');
+  if(!cont) return;
+  var codigos = Object.keys(razonesSocialesCache).filter(function(k){
+    return /^[A-Za-z0-9_-]+$/.test(k) && ((razonesSocialesCache[k] || {}).cuentas || []).length > 0;
+  });
+  var orden = ['JMG', 'IZZ', 'CEM'];
+  codigos.sort(function(a, b){
+    var ia = orden.indexOf(a), ib = orden.indexOf(b);
+    if(ia < 0) ia = 99;
+    if(ib < 0) ib = 99;
+    return ia !== ib ? ia - ib : a.localeCompare(b);
+  });
+  if(!codigos.length) {
+    cont.innerHTML = '<div style="background:#FEF3C7;border-radius:10px;padding:12px;font-size:12px;color:#92400E;">No hay cuentas registradas. Avisa a José Manuel o a Viridiana para que las carguen en Fiscal.</div>';
+    return;
+  }
+  cont.innerHTML = codigos.map(function(k){
+    var emisor = razonesSocialesCache[k];
+    var filas = emisor.cuentas.map(function(c, i){ return { c: c, i: i }; });
+    filas.sort(function(a, b){ return ((b.c.principal ? 1 : 0) - (a.c.principal ? 1 : 0)) || (a.i - b.i); });
+    return '<div style="border:1.5px solid #E5E0DA;border-radius:12px;padding:12px;margin-bottom:10px;">' +
+      '<div style="font-weight:800;font-size:13px;">' + htmlSeguro(emisor.razonSocial || k) +
+        ' <span style="background:#F0EDE8;border-radius:20px;padding:2px 8px;font-size:10px;">' + htmlSeguro(k) + '</span></div>' +
+      filas.map(function(f){
+        return '<div style="margin-top:10px;padding-top:10px;border-top:1px solid #F0EDE8;">' +
+          '<div style="font-size:12px;font-weight:700;">' + (f.c.principal ? '⭐ ' : '') + htmlSeguro(f.c.banco || '') + '</div>' +
+          (f.c.cuenta ? '<div style="font-size:12px;">Cuenta: <b>' + htmlSeguro(f.c.cuenta) + '</b></div>' : '') +
+          (f.c.clabe ? '<div style="font-size:12px;">CLABE: <b>' + htmlSeguro(f.c.clabe) + '</b></div>' : '') +
+          '<div style="display:flex;gap:8px;margin-top:8px;">' +
+            '<button class="btn btn-verde" onclick="cuentasCobrarWA(\'' + k + '\',' + f.i + ')" style="flex:1;padding:9px;font-size:12px;">📱 WhatsApp</button>' +
+            '<button class="btn btn-gris" onclick="cuentasCobrarCopiar(\'' + k + '\',' + f.i + ')" style="flex:1;padding:9px;font-size:12px;">📋 Copiar</button>' +
+          '</div></div>';
+      }).join('') + '</div>';
+  }).join('');
+}
+function cuentasCobrarWA(codigo, i) {
+  var url = urlDatosPagoWA(codigo, i);
+  if(url) wspAbrir(url);
+}
+function cuentasCobrarCopiar(codigo, i) {
+  var url = urlDatosPagoWA(codigo, i);
+  if(url) wspCopiarMensaje(url);
 }
 
 function cargarTerminales(cb) {
@@ -4935,6 +5023,10 @@ function irTabVentas() {
 }
 
 function switchTab(tab, btn) {
+  if(tab !== 'cotizacion' && tab !== 'seguimiento') {
+    var envioCot = document.getElementById('btn-whatsapp-cot-container');
+    if(envioCot) envioCot.remove();
+  }
   document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
   document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
   if(btn) btn.classList.add('active');
@@ -5526,6 +5618,9 @@ function whatsappCliente() {
 }
 function resetFormularioCotizacion() {
   cotEditando = null;
+  cotRecienGuardadaId = null;
+  var envioCotPrevio = document.getElementById('btn-whatsapp-cot-container');   // los botones de enviar son de la cotización anterior
+  if(envioCotPrevio) envioCotPrevio.remove();
   cotPintarModoEdicion();
   clienteCotizacion = null;
   document.getElementById('cot-cliente-input').value = '';
@@ -6052,7 +6147,10 @@ function guardarCotizacion() {
   const { sub, desc, total } = recalcular();
   const cot = construirCotizacionDesdeForm(prods, sub, desc, total);
   if(db){
+    if(cotGuardandoNueva) return;
+    cotGuardandoNueva = true;
     agregarCotizacionFolioLibre(cot).then(function(ref){
+      cotGuardandoNueva = false;
       cot._docId = ref.id;
       cotizaciones.unshift(cot);
       folioActual++;
@@ -6060,7 +6158,13 @@ function guardarCotizacion() {
 
       // Botones de envío: WhatsApp (solo JMG con teléfono) y cotización formal (siempre)
       mostrarBtnEnviarCotizacionWA(cot);
+      // La cotización sigue abierta: si cambias algo y vuelves a guardar se ACTUALIZA esta misma (mismo folio), no se crea otra
+      cotEditando = cot;
+      cotRecienGuardadaId = cot._docId;
+      cotPintarModoEdicion();
+      window.scrollTo(0, 0);
     }).catch(function(e){
+      cotGuardandoNueva = false;
       console.log('Error guardando:', e);
       cotizaciones.unshift(cot);
       localStorage.setItem('cot_troncoso', JSON.stringify(cotizaciones));
@@ -6104,15 +6208,17 @@ function cotPintarModoEdicion() {
   }
   var folio = 'COT-' + String(cotEditando.folio).padStart(3, '0');
   var po = cotEditando.pagoOnline;
+  var recien = !!cotEditando._docId && cotEditando._docId === cotRecienGuardadaId;
   titulo.textContent = 'Editar Cotización ' + folio;
   banner.style.display = 'block';
   banner.innerHTML =
-    '<div style="font-weight:800;margin-bottom:3px;">✏️ Editando ' + folio + ' · ' + htmlSeguro(cotEditando.cliente || 'Público General') + '</div>' +
+    '<div style="font-weight:800;margin-bottom:3px;">' + (recien ? '✅ Guardada · ' : '') + '✏️ Editando ' + folio + ' · ' + htmlSeguro(cotEditando.cliente || 'Público General') + '</div>' +
     '<div style="color:#6B6560;">Cambia productos, cantidades, precios o lo que haga falta. Al guardar se actualiza esta misma cotización (mismo folio) y se guarda la versión anterior.</div>' +
+    (recien ? '<div style="margin-top:6px;color:#15803D;font-weight:700;">Los botones para enviarla por WhatsApp o imprimirla siguen abajo a la derecha. Si cambias algo y guardas, se actualiza esta misma cotización (mismo folio).</div>' : '') +
     (po && po.estado === 'LINK_ENVIADO'
       ? '<div style="margin-top:6px;color:#B45309;font-weight:700;">⚠️ Ya tiene un link de pago por ' + fmtMoney(parseFloat(po.monto) || 0) + '. Si cambia el total, hay que generar uno nuevo (al hacerlo el anterior se desactiva).</div>'
       : '') +
-    '<button type="button" class="btn btn-gris" onclick="cotCancelarEdicion()" style="margin-top:8px;font-size:11px;padding:6px 12px;">✕ Cancelar edición</button>';
+    '<button type="button" class="btn btn-gris" onclick="cotCancelarEdicion()" style="margin-top:8px;font-size:11px;padding:6px 12px;">' + (recien ? '✔ Listo, ir a Seguimiento' : '✕ Cancelar edición') + '</button>';
   btnG.textContent = '💾 Guardar cambios';
   btnNV.textContent = '🎯 Guardar y pasar a Nota de Venta';
 }
@@ -6249,6 +6355,116 @@ function guardarEdicionCotizacion(aNotaVenta) {
   });
 }
 
+// ════ REHACER UNA VENTA — el cliente cambia de idea después de cerrar la cotización ════
+// Cancela la nota (con la cancelación de siempre: regresa el inventario, cancela su cuenta por cobrar, regresa saldo a favor),
+// reabre la MISMA cotización y la abre para editarla. Al cerrarla otra vez nace una nota nueva (-2, -3...); la cancelada conserva su folio.
+function puedeRehacerNota() {
+  return !!(currentUser && (currentUser.role === 'Ventas' || currentUser.role === 'Gerencia' || currentUser.role === 'Director'));
+}
+function motivoNoRehacerNota(p) {
+  if(!p) return '';
+  var est = normStatusPedido(p);
+  if(est === 'entregado') return '📦 La nota ' + (p.id || '') + ' ya se entregó. Cancélala con "❌ Cancelar (entregada)" (la cancela Gerencia o Director) y después, en Seguimiento, toca "♻️ Rehacer venta" en su cotización.';
+  if(p.facturado) return '🧾 La nota ' + (p.id || '') + ' ya está facturada: primero hay que resolver la factura.';
+  if(p.pago === 'stripe' || p.pago === 'shopify') return '💳 La nota ' + (p.id || '') + ' se pagó en línea: no se rehace desde aquí.';
+  return '';
+}
+function botonRehacerVenta(c) {
+  if(!c._docId || c.status !== 'cerrado' || !puedeRehacerNota()) return '';
+  return '<button class="btn btn-gris" onclick="rehacerVentaDesdeCotizacion(\'' + c._docId + '\')" style="font-size:10px;padding:5px 10px;background:#FFF4E5;color:#B45309;">♻️ Rehacer venta</button>';
+}
+// La cotización de la lista cargada; si es muy vieja y no está, se trae de Firestore
+function obtenerCotizacionLocal(docId) {
+  var cot = cotizaciones.find(function(c){ return c._docId === docId; });
+  if(cot) return Promise.resolve(cot);
+  return db.collection('cotizaciones').doc(docId).get().then(function(doc){
+    if(!doc.exists) return null;
+    var d = doc.data();
+    d._docId = doc.id;
+    cotizaciones.push(d);
+    return d;
+  });
+}
+// Vuelve a dejar abierta (pendiente) la cotización cuya nota se canceló. Nunca falla: si no se puede, queda registrado en consola.
+function reabrirCotizacionDeNota(pedido) {
+  if(!db || !pedido || !pedido.cotizacionId) return Promise.resolve();
+  var ref = db.collection('cotizaciones').doc(pedido.cotizacionId);
+  return ref.get().then(function(doc){
+    if(!doc.exists || doc.data().status !== 'cerrado') return;
+    var cambios = {
+      status: 'pendiente',
+      reabiertaEl: Date.now(),
+      reabiertaPor: currentUser ? currentUser.name : '',
+      reaperturas: (parseInt(doc.data().reaperturas, 10) || 0) + 1,
+      notaCanceladaFolio: pedido.id || '',
+      notaCanceladaCobrado: redondearCentavos(montoCobradoNota(pedido).total)
+    };
+    return ref.update(cambios).then(function(){
+      var enLista = cotizaciones.find(function(c){ return c._docId === pedido.cotizacionId; });
+      if(enLista) Object.assign(enLista, cambios);
+    });
+  }).catch(function(e){ console.log('No se pudo reabrir la cotización:', e); });
+}
+function abrirEdicionTrasCancelar(cotDocId, folioNota) {
+  obtenerCotizacionLocal(cotDocId).then(function(cot){
+    if(!cot) { showToast((folioNota || 'La nota') + ' cancelada. Abre la cotización desde Seguimiento para cambiarla'); return; }
+    var motivo = cotMotivoNoEditable(cot);
+    if(motivo) { showToast((folioNota || 'La nota') + ' cancelada, pero: ' + motivo); return; }
+    editarCotizacion(cotDocId);
+    showToast('♻️ ' + (folioNota || 'La nota') + ' cancelada. Cambia lo que haga falta y ciérrala de nuevo como Nota de Venta');
+  }).catch(function(e){ console.log(e); });
+}
+function rehacerVentaDesdeCotizacion(cotDocId) {
+  if(!puedeRehacerNota()) { showToast('⚠️ Rehacer una venta lo hace Ventas, Gerencia o Director'); return; }
+  if(!db) { showToast('⚠️ Sin conexión: no se puede rehacer la venta'); return; }
+  var cot = null, vigente = null, ultimaCancelada = null;
+  obtenerCotizacionLocal(cotDocId).then(function(c){
+    cot = c;
+    if(!cot) { showToast('No se encontró la cotización'); return null; }
+    if(cot.pagoOnline && cot.pagoOnline.estado === 'PAGADA') { showToast('✅ Esta venta se pagó en línea: no se rehace desde aquí'); return null; }
+    return db.collection('pedidos').where('cotizacionId', '==', cotDocId).get();
+  }).then(function(snap){
+    if(!snap) return;
+    snap.forEach(function(d){
+      var x = d.data();
+      x._docId = d.id;
+      if(x.s !== 'cancelado') { if(!vigente) vigente = x; }
+      else if(!ultimaCancelada || (x.timestamp || 0) > (ultimaCancelada.timestamp || 0)) ultimaCancelada = x;
+    });
+    if(!vigente) {
+      if(!ultimaCancelada) { showToast('⚠️ No se encontró una nota de venta de esta cotización'); return; }
+      // La nota ya estaba cancelada: solo falta reabrir la cotización
+      if(!window.confirm('La nota ' + (ultimaCancelada.id || '') + ' ya está cancelada.\n\n¿Reabrir la cotización para cambiarla y cerrarla de nuevo como nota nueva?')) return;
+      reabrirCotizacionDeNota(ultimaCancelada).then(function(){ abrirEdicionTrasCancelar(cotDocId, ultimaCancelada.id); });
+      return;
+    }
+    var bloqueo = motivoNoRehacerNota(vigente);
+    if(bloqueo) { window.alert(bloqueo); return; }
+    var enCache = pedidosCache.find(function(x){ return x._docId === vigente._docId; });
+    if(enCache) { Object.assign(enCache, vigente); vigente = enCache; }
+    var cobrado = montoCobradoNota(vigente).total;
+    var msg = '♻️ REHACER LA VENTA ' + (vigente.id || '') + '\n\n' +
+      'Se cancela la nota (el material regresa al inventario y su saldo por cobrar se cancela) y se abre la cotización para que cambies lo que haga falta y la cierres de nuevo como nota nueva.\n\n' +
+      (cobrado > 0.004 ? 'En esta nota el cliente había pagado ' + fmtMoney(cobrado) + '. Al cancelarla ese cobro sale del corte de su día: captúralo de nuevo en el pago de la nota nueva.\n\n' : '') +
+      (vigente.fecha && vigente.fecha !== fechaISOLocal() ? '⚠️ La nota es del ' + vigente.fecha + ': si el corte de ese día ya se cerró, este cambio lo mueve. Avísale a José Manuel.\n\n' : '') +
+      (normStatusPedido(vigente) === 'en-ruta' ? '🚛 Ya va en ruta: avísale al operador del cambio.\n\n' : '') +
+      '¿Continuar?';
+    if(!window.confirm(msg)) return;
+    var motivo = window.prompt('Motivo del cambio:', 'El cliente cambió su pedido');
+    if(motivo === null) return;
+    motivo = String(motivo).trim() || 'El cliente cambió su pedido';
+    var folioNota = vigente.id;
+    continuarCancelacionPedido(vigente._docId, vigente, 'Se rehace la nota: ' + motivo, {
+      entregada: false,
+      regresaMaterial: true,
+      alTerminar: function(){ abrirEdicionTrasCancelar(cotDocId, folioNota); }
+    });
+  }).catch(function(e){
+    console.log('Error al rehacer la venta:', e);
+    showToast('⚠️ No se pudo rehacer la venta. Revisa tu conexión e intenta de nuevo');
+  });
+}
+
 // ════ NOTA DE VENTA directa desde Cotización — agiliza venta de mostrador ════
 // Guarda la cotización (folio COT-XXX) y de inmediato abre "Confirmar Venta"
 // (mismo modal que Seguimiento → Cerrado), que sí crea la Nota de Venta real
@@ -6324,6 +6540,7 @@ function renderSeguimiento() {
             <span style="background:${colores[c.prob]}20;color:${colores[c.prob]};border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">${c.prob.toUpperCase()}</span>
             <span style="background:#F0EDE8;border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">${statusLabel[c.status] || c.status}</span>
             ${poBadgePagoOnline(c)}
+            ${(c.status !== 'cerrado' && c.notaCanceladaFolio) ? '<span style="background:#FFF4E5;color:#B45309;border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">♻️ NOTA ' + c.notaCanceladaFolio + ' CANCELADA</span>' : ''}
             ${c.editadoEl ? '<span style="background:#FFF4E5;color:#B45309;border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">✏️ EDITADA' + (c.ediciones > 1 ? ' x' + c.ediciones : '') + '</span>' : ''}
           </div>
         </div>
@@ -6331,6 +6548,7 @@ function renderSeguimiento() {
       </div>
       <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">
         ${botonEditarCotizacion(c)}
+        ${botonRehacerVenta(c)}
         ${c.clienteTel ? `<button class="btn btn-verde" onclick="waFollow('${c.clienteTel}','${c.cliente}','${c.folio}')" style="font-size:10px;padding:5px 10px;">📱 WhatsApp</button>` : ''}
         ${botonCotizacionCompletaWA(c)}
         ${poBotonLinkPago(c)}
@@ -6474,6 +6692,7 @@ function mostrarModalPedido(cot, docId) {
     <div style="background:#fff;border-radius:14px;padding:24px;max-width:480px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.3);">
       <div style="font-family:'Bebas Neue',sans-serif;font-size:22px;letter-spacing:1px;color:#1A1A1A;margin-bottom:4px;">🎯 CONFIRMAR VENTA</div>
       <div style="font-size:12px;color:#6B6560;margin-bottom:16px;">${cot.cliente} · ${cot.total ? '$'+cot.total.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',') : ''}</div>
+      ${cot.notaCanceladaFolio ? '<div style="background:#FFF4E5;border-radius:8px;padding:8px 10px;font-size:12px;color:#92400E;margin-bottom:12px;">♻️ Se está <b>rehaciendo</b> la venta: la nota ' + cot.notaCanceladaFolio + ' se canceló' + (cot.notaCanceladaCobrado > 0 ? ' (en ella el cliente había pagado ' + fmtMoney(cot.notaCanceladaCobrado) + ')' : '') + '. Aquí captura el pago completo de la nota nueva; si pagó en dos momentos o con dos métodos, usa <b>Pago mixto</b>.</div>' : ''}
       <div id="mp-saldo-favor-banner"></div>
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">
@@ -7020,11 +7239,15 @@ function confirmarCierrePedido(docId) {
     if(db && cot._docId){
       db.collection('cotizaciones').doc(cot._docId).update(datosCierreCot).catch(function(e){console.log(e);});
       // Verificar si ya existe pedido para esta cotización antes de crear
-      db.collection('pedidos').where('cotizacionId','==',cot._docId).limit(1).get().then(function(snap){
-        if(!snap.empty) {
-          showToast('⚠️ Ya existe pedido ' + snap.docs[0].data().id + ' para esta cotización');
+      db.collection('pedidos').where('cotizacionId','==',cot._docId).get().then(function(snap){
+        var vigente = null, previas = 0;
+        snap.forEach(function(d){ previas++; var x = d.data(); if(x.s !== 'cancelado' && !vigente) vigente = x; });
+        if(vigente) {
+          showToast('⚠️ Ya existe pedido ' + vigente.id + ' para esta cotización');
           return;
         }
+        // Venta rehecha: la nota cancelada conserva su folio y la nueva lleva -2, -3... (así no se confunden dos notas con el mismo folio)
+        if(previas > 0) { folioBase = folioBase + '-' + (previas + 1); pedido.id = folioBase; }
         var pedidoRef = db.collection('pedidos').doc();
         var batch = db.batch();
         batch.set(pedidoRef, pedido);
@@ -14730,6 +14953,8 @@ function abrirDetalleNotaVenta(docId) {
     ? '<button class="btn btn-naranja" onclick="verRemisionEntrega(\''+p.remisionId+'\')" style="font-size:10px;padding:5px 10px;">✍️ Ver remisión firmada</button>' : '';
   var avisarBtn = (currentUser && currentUser.role !== 'Operador' && currentUser.role !== 'Mecanico' && estado === 'confirmado' && !String(p.operador || p.ch || '').trim().replace('Sin asignar', ''))
     ? '<button class="btn btn-gris" onclick="avisarChoferesDesdeNota(\''+p._docId+'\')" style="font-size:10px;padding:5px 10px;">📣 Avisar a los choferes</button>' : '';
+  var rehacerBtn = (p.cotizacionId && puedeRehacerNota() && (estado === 'confirmado' || estado === 'en-ruta'))
+    ? '<button class="btn btn-gris" onclick="document.getElementById(\'modal-detalle-nv\').remove();rehacerVentaDesdeCotizacion(\'' + p.cotizacionId + '\')" style="font-size:10px;padding:5px 10px;background:#FFF4E5;color:#B45309;">♻️ Cancelar y rehacer</button>' : '';
   var valoracionBtn = (currentUser && currentUser.role !== 'Operador' && currentUser.role !== 'Mecanico' && (p.razonSocial || p.rs || 'JMG') === 'JMG' && estado !== 'cancelado')
     ? '<button class="btn btn-gris" onclick="abrirPedirValoracionDesdeNota(\''+p._docId+'\')" style="font-size:10px;padding:5px 10px;">⭐ Pedir valoración</button>' : '';
 
@@ -14758,6 +14983,7 @@ function abrirDetalleNotaVenta(docId) {
         ${histBtn}
         ${remisionBtn}
         ${avisarBtn}
+        ${rehacerBtn}
         ${valoracionBtn}
       </div>
       <button class="btn btn-gris" onclick="document.getElementById('modal-detalle-nv').remove()" style="width:100%;margin-top:16px;">Cerrar</button>
@@ -16166,12 +16392,17 @@ function ejecutarCancelacionPedido(docId, pedido, motivo, rest, opciones) {
       // Cancelar la cuenta por cobrar ligada, si quedó saldo pendiente —
       // antes se quedaba "pendiente" para siempre, cobrando un saldo
       // fantasma de una venta que ya no existe.
-      return db.collection('cuentas_cobrar').where('pedidoId','==',docId).get().then(function(snap){
+      var cancelaCuentas = db.collection('cuentas_cobrar').where('pedidoId','==',docId).get().then(function(snap){
         if(snap.empty) return;
         var batch2 = db.batch();
         snap.forEach(function(d){ batch2.update(d.ref, { estado: 'cancelada' }); });
         return batch2.commit();
       });
+      // "Rehacer venta": la cotización vuelve a estar abierta para editarla y cerrarla de nuevo
+      var reabre = opciones.alTerminar ? reabrirCotizacionDeNota(pedido) : Promise.resolve();
+      return Promise.all([cancelaCuentas, reabre]);
+    }).then(function(){
+      if(opciones.alTerminar) opciones.alTerminar();
     }).catch(function(e){ console.log(e); showToast('⚠️ Error al cancelar / revertir inventario'); });
   }
   showToast('❌ Nota de venta cancelada' + (opciones.entregada ? ' (ya estaba entregada)' : '') + (necesitaRevertir ? ' — inventario revertido' : '') + (rest ? ' — ' + fmtMoney(rest.monto) + ' de saldo a favor regresó a ' + rest.cliente : '') + (dn ? (dn.destino === 'saldo' ? ' — ' + fmtMoney(dn.total) + ' quedaron como saldo a favor de ' + ((dn.cliente && dn.cliente.nombre) || 'el cliente') : ' — devuélvele ' + fmtMoney(dn.total) + ' al cliente' + (dn.efectivo > 0.004 ? ' (' + fmtMoney(dn.efectivo) + ' salen de la caja)' : '')) : ''));
