@@ -7081,6 +7081,7 @@ function registrarPagoCliente(docId, monto, metodoPago, quienTrajo) {
     return tx.get(ref).then(function(doc){
       if(!doc.exists) throw new Error('Cuenta por cobrar no encontrada');
       var data = doc.data();
+      if(data.estado !== 'pendiente') throw new Error('CUENTA_NO_PENDIENTE');
       cuentaData = data;
       var nuevoSaldo = redondearCentavos(Math.max(0, (data.saldo || 0) - monto));
       var pedidoRef = data.pedidoId ? db.collection('pedidos').doc(data.pedidoId) : null;
@@ -7125,7 +7126,10 @@ function registrarPagoCliente(docId, monto, metodoPago, quienTrajo) {
     }).catch(function(e){ console.log('Error registrando cobro para el corte:', e); });
   }).then(function(){
     showToast('💰 Pago registrado');
-  }).catch(function(e){ console.log(e); showToast('⚠️ Error al registrar pago'); });
+  }).catch(function(e){
+    console.log(e);
+    showToast(e && e.message === 'CUENTA_NO_PENDIENTE' ? '⚠️ Esta cuenta ya no está pendiente (se pagó o se canceló): no se registró el pago' : '⚠️ Error al registrar pago');
+  });
 }
 
 function registrarCompraProveedor(proveedorId, proveedor, total, vencimiento, compraId) {
@@ -11711,6 +11715,9 @@ function renderCuentasCobrar() {
     if(c.telefono) {
       acciones += '<button class="btn btn-gris" onclick="enviarRecordatorioCobro(\'' + c._docId + '\')" style="font-size:11px;padding:8px 14px;">📲 WhatsApp</button>';
     }
+    if(c.pedidoId) {
+      acciones += '<button class="btn btn-gris" onclick="abrirNotaDesdeCuenta(\'' + c.pedidoId + '\')" style="font-size:11px;padding:8px 14px;">📄 Ver nota</button>';
+    }
     acciones += '</div>';
     return '<div style="padding:14px;border-bottom:1px solid #F0EDE8;">'
       + '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">'
@@ -11838,6 +11845,20 @@ function sincronizarNotasConAbonos() {
       return batch.commit();
     })).then(function(){ showToast('✅ ' + pendientes.length + ' nota(s) puestas al día'); });
   }).catch(function(e){ console.log('Error sincronizando notas con abonos:', e); showToast('⚠️ No se pudieron revisar las notas'); });
+}
+
+// Abre el detalle de la nota de una cuenta por cobrar como ventana encima de Cuentas: se cierra y se sigue donde se estaba.
+// La nota se lee de Firestore (no del caché de Notas de Venta) para que traiga los abonos y el saldo al día.
+function abrirNotaDesdeCuenta(pedidoId) {
+  if(!db || !pedidoId) return;
+  db.collection('pedidos').doc(pedidoId).get().then(function(doc){
+    if(!doc.exists) { showToast('⚠️ No se encontró la nota de esta cuenta'); return; }
+    var nota = doc.data();
+    nota._docId = doc.id;
+    var pos = pedidosCache.findIndex(function(x){ return x._docId === doc.id; });
+    if(pos >= 0) pedidosCache[pos] = nota; else pedidosCache.unshift(nota);
+    abrirDetalleNotaVenta(doc.id);
+  }).catch(function(e){ console.log('Error abriendo la nota desde Cuentas:', e); showToast('⚠️ No se pudo abrir la nota'); });
 }
 
 function abonarCuentaCobrar(docId) {
