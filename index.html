@@ -6604,6 +6604,23 @@ function imprimirCotizacionFormal(cot) {
     return '<li>' + escHtmlCot(l.replace(/^•\s*/, '')) + '</li>';
   }).join('');
   var tels = cfg.tel1 ? (cfg.tel1 + (cfg.tel2 ? ' / ' + cfg.tel2 : '')) : '';
+  // Forma de pago: mismo texto que la cotización por WhatsApp. Los datos bancarios salen de razones_sociales (no viven en el código).
+  var pagoCta = cuentaPagoDeCotizacion(cot);
+  if(!pagoCta) showToast('⚠️ No hay cuenta bancaria registrada para ' + rsCod + ': el PDF sale SIN datos de pago');
+  var bloquePagoPdf = '<div class="pago"><div class="pt">Forma de pago</div>' +
+    '<div><b>Favor de pagar para tomar en cuenta su pedido: sin pago no hay pedido.</b></div>' +
+    '<ul>' +
+      '<li><b>Efectivo:</b> en sucursal o con depósito ' + (pagoCta ? 'a la cuenta indicada abajo' : 'a la cuenta que le indiquemos') + '.</li>' +
+      '<li><b>Tarjeta:</b> en sucursal o con link de pago (solicítelo a su asesor de ventas).</li>' +
+      '<li><b>Transferencia:</b> ' + (pagoCta ? 'a los datos indicados abajo' : 'solicite los datos a su asesor de ventas') + '.</li>' +
+    '</ul>' +
+    (pagoCta
+      ? '<div class="cta"><b>Banco:</b> ' + escHtmlCot(pagoCta.cuenta.banco || '') + '<br><b>Titular:</b> ' + escHtmlCot(pagoCta.emisor.razonSocial || '') +
+        (pagoCta.cuenta.cuenta ? '<br><b>Cuenta:</b> ' + escHtmlCot(pagoCta.cuenta.cuenta) : '') +
+        (pagoCta.cuenta.clabe ? '<br><b>CLABE:</b> ' + escHtmlCot(pagoCta.cuenta.clabe) : '') +
+        '<br><b>Referencia:</b> ' + folio + '</div>'
+      : '') +
+    '<div>Envíenos su comprobante de pago por WhatsApp o correo (contacto en el encabezado).</div></div>';
   var w = window.open('', '_blank');
   if(!w) { showToast('⚠️ El navegador bloqueó la ventana. Permite las ventanas emergentes.'); return; }
   w.document.write(
@@ -6625,6 +6642,8 @@ function imprimirCotizacionFormal(cot) {
     'table.tots td{padding:4px 8px;font-size:10pt;}table.tots tr.tot td{font-size:13pt;font-weight:700;border-top:2px solid #1A1A1A;}' +
     '.notas{font-size:9.5pt;margin-bottom:12px;}' +
     '.vig{font-size:10pt;background:#FFF4E5;border-left:4px solid #E8500A;padding:7px 10px;margin-bottom:12px;}.vr{font-size:8pt;color:#B45309;margin-top:2px;}' +
+    '.pago{border:1.5px solid #1A1A1A;border-radius:6px;padding:8px 10px;margin-bottom:12px;font-size:9.5pt;page-break-inside:avoid;}.pago .pt{font-weight:700;font-size:10pt;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px;}' +
+    '.pago ul{margin:4px 0 6px 16px;padding:0;}.pago .cta{background:#F5F2EE;border-radius:4px;padding:5px 8px;margin:6px 0;line-height:1.5;}' +
     '.pol{font-size:8.5pt;color:#444;border-top:1px solid #D8D0C8;padding-top:8px;}.pol b{font-size:9pt;}.pol ul{margin:4px 0 0 16px;padding:0;}' +
     '.firma{display:flex;justify-content:space-between;margin-top:34px;font-size:9pt;}' +
     '.firma div{width:46%;border-top:1px solid #777;text-align:center;padding-top:4px;color:#555;}' +
@@ -6641,6 +6660,7 @@ function imprimirCotizacionFormal(cot) {
     '<table class="det"><thead><tr><th class="c" style="width:60px;">Cant.</th><th>Descripción</th><th class="r" style="width:95px;">Precio unitario</th><th class="r" style="width:95px;">Importe</th></tr></thead><tbody>' + filas + '</tbody></table>' +
     '<table class="tots"><tbody>' + filasTotales + '</tbody></table>' +
     '<div class="vig"><b>Vigencia:</b> ' + escHtmlCot(vig.texto) + '</div>' +
+    bloquePagoPdf +
     (cot.notas ? '<div class="notas"><b>Observaciones:</b> ' + escHtmlCot(cot.notas) + '</div>' : '') +
     '<div class="pol"><b>Condiciones</b><ul>' + politicas + '</ul></div>' +
     '<div class="firma"><div>Aceptada por (nombre y firma)</div><div>' + escHtmlCot(cfg.nombreComercial || 'Materiales Troncoso') + '</div></div>' +
