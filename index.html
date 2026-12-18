@@ -1408,7 +1408,10 @@ body{font-family:'Barlow',sans-serif;background:var(--gris-claro);color:var(--te
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <div class="card-title" style="margin-bottom:0;">💰 Cuentas</div>
-          <button class="btn btn-gris" onclick="iniciarCuentas()" style="font-size:11px;padding:7px 14px;">🔄 Actualizar</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+            <button id="btn-sync-notas-cxc" class="btn btn-gris" onclick="sincronizarNotasConAbonos()" style="display:none;font-size:11px;padding:7px 14px;">🧾 Poner al día notas pagadas</button>
+            <button class="btn btn-gris" onclick="iniciarCuentas()" style="font-size:11px;padding:7px 14px;">🔄 Actualizar</button>
+          </div>
         </div>
         <div style="font-size:11px;color:var(--suave);margin-top:4px;">Saldos pendientes ordenados por vencimiento</div>
       </div>
@@ -2792,6 +2795,52 @@ const PAGO_LABELS = {
 };
 function labelMetodoPago(codigo) {
   return PAGO_LABELS[codigo] || (codigo || '—');
+}
+
+// ════ Nota liquidada con abonos (Cuentas por Cobrar) ════
+// La nota CONSERVA su 'pago' y 'saldoPendiente' originales: el corte de caja de cada día se calcula con ellos
+// (lo cobrado ese día) y los abonos entran al corte del día en que se pagan. Para mostrar que ya se pagó se usan
+// campos aparte: cxcEstado ('pendiente' | 'pagado'), cxcSaldo (lo que aún debe), abonosCxc (cada abono),
+// liquidadaMetodo y liquidadaFecha. Los llena registrarPagoCliente y, para abonos viejos, sincronizarNotasConAbonos.
+function saldoPorCobrarNota(p) {
+  if(!p) return 0;
+  if(p.cxcEstado === 'pagado') return 0;
+  if(p.cxcEstado === 'pendiente') return corteNum(p.cxcSaldo);
+  return corteNum(p.saldoPendiente);
+}
+
+// Formas de pago con las que se pagó la nota: el anticipo (si lo hubo) y cada abono, sin repetir.
+function metodosPagoDeNota(p) {
+  var lista = [];
+  function agregar(m) { if(m && lista.indexOf(m) < 0) lista.push(m); }
+  var abonos = p.abonosCxc || [];
+  if(p.pago && p.pago !== 'credito' && corteNum(p.anticipo) > 0) agregar(p.pago);
+  abonos.forEach(function(a){ agregar(a.metodo); });
+  if(!abonos.length) agregar(p.liquidadaMetodo);
+  return lista;
+}
+
+// Forma de pago de una nota para la lista y el detalle (HTML): Liquidada con el método de los abonos,
+// "debe $X" si aún queda saldo, o el método original si nunca hubo abonos.
+function etiquetaPagoNotaVenta(p) {
+  var base = labelMetodoPago(p.pago);
+  if(p.cxcEstado === 'pagado') {
+    var m = metodosPagoDeNota(p).map(labelMetodoPago).join(' + ');
+    return '<span style="color:#15803D;font-weight:700;">✅ Liquidada</span>' + (m ? ' <span style="color:var(--suave);">· ' + m + '</span>' : '');
+  }
+  if(p.cxcEstado === 'pendiente' && corteNum(p.cxcSaldo) > 0) {
+    return base + ' <span style="color:#DC2626;font-weight:700;">· debe ' + fmtMoney(corteNum(p.cxcSaldo)) + '</span>';
+  }
+  return base;
+}
+
+// Un renglón por abono en el detalle de la nota (quién y cuándo).
+function abonosCxcHTML(p) {
+  var abonos = p.abonosCxc || [];
+  if(!abonos.length) return '';
+  return '<div class="cot-meta" style="margin-top:6px;">' + abonos.map(function(a){
+    return '💰 Abono ' + fmtMoney(corteNum(a.monto)) + ' · ' + labelMetodoPago(a.metodo) + ' · ' + escHtmlCot(a.fecha || '') + (a.usuario ? ' · ' + escHtmlCot(a.usuario) : '');
+  }).join('<br>') + '</div>';
 }
 // En la nota impresa el código crudo (efectivo, tpv...) se imprime tal cual; la nota de crédito va con nombre legible
 function etiquetaPagoNota(codigo) {
@@ -7034,15 +7083,31 @@ function registrarPagoCliente(docId, monto, metodoPago, quienTrajo) {
       var data = doc.data();
       cuentaData = data;
       var nuevoSaldo = redondearCentavos(Math.max(0, (data.saldo || 0) - monto));
-      tx.update(ref, {
-        saldo: nuevoSaldo,
-        estado: nuevoSaldo === 0 ? 'pagado' : 'pendiente',
-        ultimoPago: monto,
-        ultimoPagoMetodo: metodoPago || '',
-        ultimoPagoQuienTrajo: quienTrajo || '',
-        ultimoPagoRegistradoPor: currentUser ? currentUser.name : '',
-        ultimoPagoFecha: fechaISOLocal(),
-        ultimoPagoTimestamp: Date.now()
+      var pedidoRef = data.pedidoId ? db.collection('pedidos').doc(data.pedidoId) : null;
+      var leerPedido = pedidoRef ? tx.get(pedidoRef) : Promise.resolve(null);   // todas las lecturas antes de escribir
+      return leerPedido.then(function(pedDoc){
+        tx.update(ref, {
+          saldo: nuevoSaldo,
+          estado: nuevoSaldo === 0 ? 'pagado' : 'pendiente',
+          ultimoPago: monto,
+          ultimoPagoMetodo: metodoPago || '',
+          ultimoPagoQuienTrajo: quienTrajo || '',
+          ultimoPagoRegistradoPor: currentUser ? currentUser.name : '',
+          ultimoPagoFecha: fechaISOLocal(),
+          ultimoPagoTimestamp: Date.now()
+        });
+        // La nota de venta se pone al día en la misma transacción: Liquidada (o "debe $X") y con qué se pagó.
+        // NO se tocan 'pago', 'anticipo' ni 'saldoPendiente': el corte de caja del día de la venta depende de ellos.
+        if(pedDoc && pedDoc.exists) {
+          var ped = pedDoc.data();
+          var abonosNota = (ped.abonosCxc || []).concat([{
+            monto: monto, metodo: metodoPago || '', fecha: fechaISOLocal(),
+            usuario: currentUser ? currentUser.name : '', quienTrajo: quienTrajo || '', timestamp: Date.now()
+          }]);
+          var cambiosNota = { cxcEstado: nuevoSaldo === 0 ? 'pagado' : 'pendiente', cxcSaldo: nuevoSaldo, abonosCxc: abonosNota, liquidadaMetodo: metodoPago || '' };
+          if(nuevoSaldo === 0) cambiosNota.liquidadaFecha = fechaISOLocal();
+          tx.update(pedidoRef, cambiosNota);
+        }
       });
     });
   }).then(function(){
@@ -11578,6 +11643,8 @@ function iniciarCuentas() {
   }
   var cardPagar = document.getElementById('card-cuentas-pagar');
   if(cardPagar) cardPagar.style.display = (role === 'Ventas') ? 'none' : 'block';
+  var btnSyncNotas = document.getElementById('btn-sync-notas-cxc');
+  if(btnSyncNotas) btnSyncNotas.style.display = (role === 'Gerencia' || role === 'Director') ? '' : 'none';
   cargarCuentasCobrar();
   if(role !== 'Ventas') cargarCuentasPagar();
 }
@@ -11708,6 +11775,69 @@ function renderCuentasPagar() {
       + '</div>';
   }).join('');
   if(totalEl) totalEl.textContent = fmtMoney(total);
+}
+
+// Notas cuyos abonos se registraron ANTES de que la nota guardara su estado de cobro: siguen mostrando "Crédito".
+// Compara cada cuenta por cobrar con su nota y, tras confirmar, la deja Liquidada o con "debe $X".
+// Solo cambia cómo se ve la nota: no mueve dinero ni el corte de caja.
+function sincronizarNotasConAbonos() {
+  var rol = currentUser ? currentUser.role : '';
+  if(rol !== 'Gerencia' && rol !== 'Director') { showToast('⚠️ Solo Gerencia o Director'); return; }
+  if(!db) return;
+  showToast('🔄 Revisando notas con abonos...');
+  return Promise.all([
+    db.collection('cuentas_cobrar').get(),
+    db.collection('cobros_cuentas_cobrar').get()
+  ]).then(function(res){
+    var abonosPorNota = {};
+    res[1].forEach(function(d){
+      var c = d.data();
+      if(!c.pedidoId) return;
+      if(!abonosPorNota[c.pedidoId]) abonosPorNota[c.pedidoId] = [];
+      abonosPorNota[c.pedidoId].push(c);
+    });
+    var cuentas = [];
+    res[0].forEach(function(d){
+      var c = d.data();
+      if(!c.pedidoId || c.estado === 'cancelada') return;
+      if(c.estado === 'pagado' || (abonosPorNota[c.pedidoId] || []).length) cuentas.push(c);   // solo las que ya recibieron algún pago
+    });
+    return Promise.all(cuentas.map(function(c){
+      return db.collection('pedidos').doc(c.pedidoId).get().then(function(pd){ return { cuenta: c, pedidoDoc: pd }; });
+    })).then(function(pares){ return { pares: pares, abonosPorNota: abonosPorNota }; });
+  }).then(function(r){
+    var pendientes = [];
+    r.pares.forEach(function(par){
+      if(!par.pedidoDoc.exists) return;
+      var ped = par.pedidoDoc.data();
+      if(ped.s === 'cancelado') return;
+      var c = par.cuenta;
+      var abonos = (r.abonosPorNota[c.pedidoId] || []).slice().sort(function(a, b){ return (a.timestamp || 0) - (b.timestamp || 0); }).map(function(a){
+        return { monto: corteNum(a.monto), metodo: a.metodoPago || '', fecha: a.fecha || '', usuario: a.usuario || '', quienTrajo: '', timestamp: a.timestamp || 0 };
+      });
+      var ultimo = abonos.length ? abonos[abonos.length - 1] : null;
+      var estado = c.estado === 'pagado' ? 'pagado' : 'pendiente';
+      var saldo = redondearCentavos(c.saldo || 0);
+      if(ped.cxcEstado === estado && corteNum(ped.cxcSaldo) === saldo && (ped.abonosCxc || []).length === abonos.length) return;   // ya está al día
+      var cambios = { cxcEstado: estado, cxcSaldo: saldo, abonosCxc: abonos, liquidadaMetodo: ultimo ? ultimo.metodo : (c.ultimoPagoMetodo || '') };
+      if(estado === 'pagado') cambios.liquidadaFecha = ultimo ? ultimo.fecha : (c.ultimoPagoFecha || '');
+      pendientes.push({ ref: par.pedidoDoc.ref, cambios: cambios, folio: ped.id || '', estado: estado });
+    });
+    if(!pendientes.length) { showToast('✅ Todas las notas ya están al día'); return; }
+    var liquidadas = pendientes.filter(function(x){ return x.estado === 'pagado'; }).length;
+    var msg = 'Hay ' + pendientes.length + ' nota(s) con abonos que aún muestran el estado viejo (' + liquidadas + ' ya quedó/quedaron liquidada(s)).\n\n' +
+      pendientes.slice(0, 15).map(function(x){ return '• ' + x.folio + (x.estado === 'pagado' ? ' → Liquidada' : ' → con saldo'); }).join('\n') +
+      (pendientes.length > 15 ? '\n… y ' + (pendientes.length - 15) + ' más' : '') +
+      '\n\nSolo cambia cómo se ven las notas: no mueve dinero ni el corte de caja.\n¿Ponerlas al día?';
+    if(!confirm(msg)) return;
+    var lotes = [];
+    for(var i = 0; i < pendientes.length; i += 400) lotes.push(pendientes.slice(i, i + 400));
+    return Promise.all(lotes.map(function(lote){
+      var batch = db.batch();
+      lote.forEach(function(x){ batch.update(x.ref, x.cambios); });
+      return batch.commit();
+    })).then(function(){ showToast('✅ ' + pendientes.length + ' nota(s) puestas al día'); });
+  }).catch(function(e){ console.log('Error sincronizando notas con abonos:', e); showToast('⚠️ No se pudieron revisar las notas'); });
 }
 
 function abonarCuentaCobrar(docId) {
@@ -14944,7 +15074,7 @@ function filaNotaVenta(p) {
       <td style="padding:8px 10px;font-weight:700;">${p.id}</td>
       <td style="padding:8px 10px;">${p.cliente||p.c||''}</td>
       <td style="padding:8px 10px;text-align:right;font-weight:700;">${fmtMoney(p.m||0)}</td>
-      <td style="padding:8px 10px;">${labelMetodoPago(p.pago)}</td>
+      <td style="padding:8px 10px;">${etiquetaPagoNotaVenta(p)}</td>
       <td style="padding:8px 10px;"><span style="background:#${st.bg};color:#${st.color};border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;white-space:nowrap;">${st.label}</span>${p.canceladaTrasEntrega ? '<div style="font-size:9px;color:#DC2626;font-weight:700;margin-top:2px;">ya estaba entregada</div>' : ''}</td>
       <td style="padding:8px 10px;white-space:nowrap;">
         ${ncBtn}
@@ -14992,10 +15122,11 @@ function abrirDetalleNotaVenta(docId) {
         <div style="font-family:'Bebas Neue',sans-serif;font-size:22px;letter-spacing:1px;color:#1A1A1A;">${p.id} · ${p.cliente||p.c||''}</div>
         <div class="cot-total">${fmtMoney(p.m||0)}</div>
       </div>
-      <div style="margin-bottom:4px;"><span style="background:#${st.bg};color:#${st.color};border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">${st.label}</span> <span style="font-size:11px;color:var(--suave);">${labelMetodoPago(p.pago)}</span></div>
+      <div style="margin-bottom:4px;"><span style="background:#${st.bg};color:#${st.color};border-radius:20px;padding:2px 10px;font-size:10px;font-weight:700;">${st.label}</span> <span style="font-size:11px;color:var(--suave);">${etiquetaPagoNotaVenta(p)}</span></div>
       <div class="cot-meta" style="margin-top:8px;">${p.direccion||''}</div>
       <div class="cot-meta">${p.p||''}</div>
       <div class="cot-meta">${p.fecha||''} ${p.h||''} · Operador: ${p.operador||p.ch||'Sin asignar'}</div>
+      ${abonosCxcHTML(p)}
       ${notaCancelacionHTML(p)}
       <div style="margin-top:14px;display:flex;gap:6px;flex-wrap:wrap;">
         ${nextBtn}
@@ -16771,7 +16902,7 @@ function marcarEntregado(docId) {
     <div style="background:#fff;border-radius:16px;padding:20px;width:100%;max-width:460px;margin:auto;">
       <div style="font-family:'Bebas Neue',sans-serif;font-size:24px;letter-spacing:1px;color:#1A1A1A;margin-bottom:4px;">📦 CONFIRMAR ENTREGA</div>
       <div style="font-size:13px;color:#6B6560;margin-bottom:16px;">${p.cliente||p.c||''} · ${p.id||''}</div>
-      ${p.saldoPendiente > 0 ? '<div style="background:#FEF3C7;border-radius:8px;padding:10px 12px;font-size:12px;font-weight:700;color:#92400E;margin-bottom:14px;">⚠️ Este pedido tiene saldo pendiente de ' + fmtMoney(p.saldoPendiente) + '</div>' : ''}
+      ${saldoPorCobrarNota(p) > 0 ? '<div style="background:#FEF3C7;border-radius:8px;padding:10px 12px;font-size:12px;font-weight:700;color:#92400E;margin-bottom:14px;">⚠️ Este pedido tiene saldo pendiente de ' + fmtMoney(saldoPorCobrarNota(p)) + '</div>' : ''}
 
       <!-- COMPLETA -->
       <div style="margin-bottom:14px;">
