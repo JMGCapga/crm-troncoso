@@ -2903,8 +2903,11 @@ function mensajeCotizacionWA(cot) {
     totales + '\n\n' +
     '🕒 *Vigencia:* ' + vig.texto + '\n\n' +
     bloquePago +
-    '⚠️ *Para procesar su pedido es necesario pagarlo.* Envíenos su comprobante de pago por este medio.\n' +
-    'Para confirmar su pedido responda *SÍ*.\n' +
+    '⚠️ *Favor de pagar para tomar en cuenta su pedido: sin pago no hay pedido.*\n' +
+    '💵 *Efectivo:* en sucursal o con depósito ' + (pago ? 'a la cuenta de arriba' : 'a la cuenta que le indiquemos por este medio') + '.\n' +
+    '💳 *Tarjeta:* en sucursal o con link de pago (solicítelo por este medio).\n' +
+    '🏦 *Transferencia:* ' + (pago ? 'a los datos de arriba' : 'solicite los datos por este medio') + '.\n' +
+    'Envíenos su comprobante de pago por este medio.\n' +
     '\n' + POLITICAS_ENTREGA + '\n\n' +
     '📞 5555906802 / 5591800148\n' +
     'pedidostroncoso@gmail.com';
