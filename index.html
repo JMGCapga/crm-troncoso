@@ -6572,6 +6572,12 @@ function filtrarSeg(f) {
   if(btn) { btn.className = 'btn btn-naranja'; btn.style.fontSize='11px'; btn.style.padding='7px 14px'; }
   renderSeguimiento();
 }
+// Botón que convierte la cotización en Nota de Venta (no hay que capturarla otra vez)
+function botonPasarANota(c) {
+  return '<button class="btn btn-naranja" onclick="cambiarStatus(\'' + (c._docId || c.folio) + '\',\'cerrado\')" style="font-size:10px;padding:5px 10px;">' +
+    (c.status === 'cerrado' ? '🎯 Cerrado' : '🎯 Pasar a Nota de Venta') + '</button>';
+}
+
 function renderSeguimiento() {
   const list = document.getElementById('seg-list');
   let filtered = cotizaciones;
@@ -6606,7 +6612,7 @@ function renderSeguimiento() {
         ${poBotonLinkPago(c)}
         ${botonCotizacionFormal(c)}
         <button class="btn btn-gris" onclick="cambiarStatus('${c._docId||c.folio}','contactado')" style="font-size:10px;padding:5px 10px;">✅ Contactado</button>
-        <button class="btn btn-naranja" onclick="cambiarStatus('${c._docId||c.folio}','cerrado')" style="font-size:10px;padding:5px 10px;">🎯 Cerrado</button>
+        ${botonPasarANota(c)}
         <button class="btn btn-gris" onclick="cambiarStatus('${c._docId||c.folio}','perdido')" style="font-size:10px;padding:5px 10px;background:#FEE2E2;color:#DC2626;">❌ Perdido</button>
       </div>
     </div>
@@ -6739,7 +6745,11 @@ function cambiarStatus(docId, status) {
   if(idx < 0) return;
   // Si se marca como cerrado → mostrar modal para crear pedido
   if(status === 'cerrado') {
-    mostrarModalPedido(cotizaciones[idx], docId);
+    var cotCierre = cotizaciones[idx];
+    // Si ya la pagaron en línea, va por el mismo camino que el panel 🌐: forma de pago correcta, flete cobrado y pedido en línea marcado
+    var pagadaPendiente = cotCierre._docId ? poLista.find(function(x){ return x.cotizacionId === cotCierre._docId; }) : null;
+    if(pagadaPendiente) { poConvertirANota(pagadaPendiente._id); return; }
+    mostrarModalPedido(cotCierre, docId);
     return;
   }
   cotizaciones[idx].status = status;
