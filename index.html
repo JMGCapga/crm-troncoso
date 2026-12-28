@@ -6759,15 +6759,32 @@ function mpNombreGenerico(n) {
   return !t || t === 'público general' || t === 'publico general' || t === 'público en general' || t === 'cliente en línea';
 }
 
-// Campo "Nombre del cliente" con búsqueda en el catálogo y alta rápida.
-function mpBloqueClienteHTML(nombreActual) {
+// Campo de cliente con búsqueda en el catálogo y alta. obligatorio=true en "Confirmar venta".
+function mpBloqueClienteHTML(nombreActual, obligatorio) {
   var valor = mpNombreGenerico(nombreActual) ? '' : nombreActual;
   return '<div style="margin-bottom:12px;">' +
-    '<label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:#6B6560;margin-bottom:4px;">Nombre del cliente</label>' +
-    '<input type="text" id="mp-cliente-nombre" value="' + htmlSeguro(valor) + '" placeholder="Nombre de quien compra (o busca uno ya registrado)" oninput="mpBuscarCliente()" autocomplete="off" style="width:100%;border:1.5px solid #D8D0C8;border-radius:8px;padding:9px 11px;font-family:\'Barlow\',sans-serif;font-size:13px;">' +
+    '<label style="display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:#6B6560;margin-bottom:4px;">Cliente' + (obligatorio ? ' <span style="color:#EF4444;">*</span>' : '') + '</label>' +
+    '<input type="text" id="mp-cliente-nombre" value="' + htmlSeguro(valor) + '" placeholder="Busca uno registrado o escribe el nombre del nuevo" oninput="mpBuscarCliente()" autocomplete="off" style="width:100%;border:1.5px solid #D8D0C8;border-radius:8px;padding:9px 11px;font-family:\'Barlow\',sans-serif;font-size:13px;">' +
     '<div id="mp-cliente-lista" style="display:none;border:1px solid #D8D0C8;border-radius:8px;max-height:130px;overflow-y:auto;background:#fff;"></div>' +
-    '<label id="mp-cliente-guardar-wrap" style="display:flex;align-items:center;gap:6px;font-size:11px;color:#6B6560;margin-top:4px;cursor:pointer;"><input type="checkbox" id="mp-cliente-guardar" checked> Guardarlo en el catálogo de clientes (con nombre y teléfono)</label>' +
+    '<div id="mp-cliente-estado" style="font-size:11px;margin-top:4px;color:#6B6560;"></div>' +
   '</div>';
+}
+
+// Dice debajo del campo si el cliente ya está registrado, si es nuevo o qué falta.
+function mpEstadoCliente() {
+  var est = document.getElementById('mp-cliente-estado');
+  if(!est) return;
+  var cap = mpDatosClienteCapturado();
+  var texto = 'Elige uno registrado o escribe el nombre del cliente nuevo';
+  var color = '#6B6560';
+  if(cap && cap.nuevo) { texto = '🆕 Cliente nuevo: se da de alta con este nombre y teléfono'; color = '#16A34A'; }
+  else if(cap && cap.id) {
+    var c = clientesCache.find(function(x){ return x.id === cap.id; });
+    texto = '✅ Cliente registrado: ' + cap.nombre + (c && c.telefono ? ' · ' + c.telefono : ''); color = '#16A34A';
+  }
+  else if(cap) { texto = '🆕 Cliente nuevo: falta su teléfono (10 dígitos) para darlo de alta'; color = '#B45309'; }
+  est.textContent = texto;
+  est.style.color = color;
 }
 
 function mpRefrescarAvisoSaldo() {
@@ -6778,8 +6795,6 @@ function mpBuscarCliente() {
   mpClienteElegido = null;
   var inp = document.getElementById('mp-cliente-nombre');
   var lista = document.getElementById('mp-cliente-lista');
-  var wrap = document.getElementById('mp-cliente-guardar-wrap');
-  if(wrap) wrap.style.display = 'flex';
   if(!inp || !lista) return;
   var q = normalizar(inp.value);
   var res = q.length < 2 ? [] : clientesCache.filter(function(c){
@@ -6789,6 +6804,7 @@ function mpBuscarCliente() {
   lista.innerHTML = res.map(function(c){
     return '<div style="padding:8px 10px;cursor:pointer;border-bottom:1px solid #F0EDE8;font-size:13px;" onmousedown="mpElegirCliente(\'' + htmlSeguro(c.id) + '\')"><strong>' + htmlSeguro(c.nombre) + '</strong> <span style="font-size:11px;color:#888;">' + htmlSeguro(c.telefono || '') + '</span></div>';
   }).join('');
+  mpEstadoCliente();
   mpRefrescarAvisoSaldo();
 }
 
@@ -6799,7 +6815,6 @@ function mpElegirCliente(id) {
   mpClienteElegido = c;
   inp.value = c.nombre;
   var lista = document.getElementById('mp-cliente-lista'); if(lista) lista.style.display = 'none';
-  var wrap = document.getElementById('mp-cliente-guardar-wrap'); if(wrap) wrap.style.display = 'none';
   // Teléfono y dirección del catálogo solo si están vacíos: no se pisa lo que ya se capturó
   var tel = document.getElementById('mp-telefono');
   if(tel && !tel.value.trim() && c.telefono) tel.value = c.telefono;
@@ -6809,6 +6824,7 @@ function mpElegirCliente(id) {
     var principal = dirs.find(function(d){ return d.principal; }) || dirs[0];
     dir.value = (principal && principal.direccion) || c.domicilio || '';
   }
+  mpEstadoCliente();
   mpRefrescarAvisoSaldo();
 }
 
@@ -6817,14 +6833,13 @@ function mpDatosClienteCapturado() {
   var inp = document.getElementById('mp-cliente-nombre');
   if(!inp) return null;
   var nombre = inp.value.replace(/[<>"]/g, '').trim();
-  if(!nombre) return null;
+  if(mpNombreGenerico(nombre)) return null;
   if(mpClienteElegido && mpClienteElegido.nombre === inp.value) return { nombre: mpClienteElegido.nombre, id: mpClienteElegido.id, nuevo: false };
   var igual = clientesCache.find(function(c){ return c.activo !== false && normalizar(c.nombre) === normalizar(nombre); });
   if(igual) return { nombre: igual.nombre, id: igual.id, nuevo: false };   // ya existe con ese nombre: no se duplica
-  var guardar = document.getElementById('mp-cliente-guardar');
   var tel = document.getElementById('mp-telefono');
   var conTelefono = !!tel && tel.value.replace(/[^0-9]/g, '').length >= 10;
-  if(guardar && guardar.checked && conTelefono) return { nombre: nombre.toUpperCase(), id: 'CRM-' + Date.now(), nuevo: true };
+  if(conTelefono) return { nombre: nombre.toUpperCase(), id: 'CRM-' + Date.now(), nuevo: true };
   return { nombre: nombre, id: null, nuevo: false };
 }
 
@@ -6855,7 +6870,7 @@ function editarDatosNota(docId) {
     '<div style="background:#fff;border-radius:14px;padding:24px;max-width:460px;width:100%;max-height:92vh;overflow-y:auto;">' +
       '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:22px;letter-spacing:1px;color:#1A1A1A;">✏️ CLIENTE Y ENTREGA</div>' +
       '<div style="font-size:12px;color:#6B6560;margin-bottom:14px;">' + htmlSeguro(p.id) + ' · no cambia productos, total ni pagos</div>' +
-      mpBloqueClienteHTML(p.cliente || p.c || '') +
+      mpBloqueClienteHTML(p.cliente || p.c || '', false) +
       '<label style="' + etiqueta + '">Teléfono</label>' +
       '<input type="tel" id="mp-telefono" value="' + htmlSeguro(p.telefono || '') + '" placeholder="10 dígitos" inputmode="tel" style="' + campo + '">' +
       '<label style="' + etiqueta + '">Dirección de entrega</label>' +
@@ -6867,8 +6882,9 @@ function editarDatosNota(docId) {
     '</div>';
   mpClienteElegido = null;
   document.body.appendChild(modal);
-  var wrap = document.getElementById('mp-cliente-guardar-wrap');
-  if(wrap && p.clienteId) wrap.style.display = 'none';
+  var telNota = document.getElementById('mp-telefono');
+  if(telNota) telNota.addEventListener('input', mpEstadoCliente);
+  mpEstadoCliente();
 }
 
 function guardarDatosNota(docId) {
@@ -6886,12 +6902,15 @@ function guardarDatosNota(docId) {
   }
   var cap = cambiaNombre ? mpDatosClienteCapturado() : null;
   var debe = saldoPorCobrarNota(p);
+  if(cambiaNombre && !(cap && cap.id)) {
+    showToast(cap ? '⚠️ Cliente nuevo: captura su teléfono (10 dígitos) para darlo de alta' : '⚠️ Elige un cliente registrado o escribe su nombre');
+    return;
+  }
   if(cap && p.saldoFavorAplicado > 0 && cap.id !== p.clienteId) {
     showToast('⚠️ Esta nota usó saldo a favor de su cliente: no se puede cambiar de cliente (sí teléfono y dirección)');
     return;
   }
   if(cap && debe > 0 && p.clienteId && cap.id !== p.clienteId) {
-    if(!cap.id) { showToast('⚠️ La nota debe ' + fmtMoney(debe) + ': elige un cliente registrado o guárdalo en el catálogo (con teléfono)'); return; }
     if(!confirm('Esta nota debe ' + fmtMoney(debe) + '. La cuenta por cobrar pasará a nombre de ' + cap.nombre + '. ¿Continuar?')) return;
   }
   var cambios = {};
@@ -6942,7 +6961,7 @@ function mostrarModalPedido(cot, docId) {
       <div style="font-size:12px;color:#6B6560;margin-bottom:16px;">${cot.cliente} · ${cot.total ? '$'+cot.total.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',') : ''}</div>
       ${cot.notaCanceladaFolio ? '<div style="background:#FFF4E5;border-radius:8px;padding:8px 10px;font-size:12px;color:#92400E;margin-bottom:12px;">♻️ Se está <b>rehaciendo</b> la venta: la nota ' + cot.notaCanceladaFolio + ' se canceló' + (cot.notaCanceladaCobrado > 0 ? ' (en ella el cliente había pagado ' + fmtMoney(cot.notaCanceladaCobrado) + ')' : '') + '. Aquí captura el pago completo de la nota nueva; si pagó en dos momentos o con dos métodos, usa <b>Pago mixto</b>.</div>' : ''}
       <div id="mp-saldo-favor-banner"></div>
-      ${cot.clienteId ? '' : mpBloqueClienteHTML(cot.cliente)}
+      ${cot.clienteId ? '' : mpBloqueClienteHTML(cot.cliente, true)}
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">
         <div>
@@ -7055,6 +7074,9 @@ function mostrarModalPedido(cot, docId) {
   `;
   document.body.appendChild(modal);
   cotModalPedidoActual = cot;
+  var telVenta = document.getElementById('mp-telefono');
+  if(telVenta) telVenta.addEventListener('input', mpEstadoCliente);
+  mpEstadoCliente();
   window._saldoFavorAplicado = null;
   actualizarSaldoPedidoModal(cot.total || 0);
   toggleVisiblePorTransferencia('mp-pago', 'mp-btn-compartir-pago');
@@ -7431,15 +7453,14 @@ function confirmarCierrePedido(docId) {
   }
   const saldoPendiente = redondearCentavos(Math.max(0, (cot.total || 0) - anticipo));   // a centavos: un residuo de 1e-12 creaba una cuenta por cobrar falsa
 
-  // Cobro híbrido (parte ahora + resto a crédito) o 100% a crédito: en
-  // ambos casos queda un saldo por cobrar. No tiene caso fiarle a "Público
-  // General" — sin cliente registrado no hay a quién cobrarle ni número
-  // para recordarle.
-  // Nombre capturado en la ventana (cotización al público): no se escribe nada hasta que todo sea válido
+  // Toda Nota de Venta va a nombre de un cliente del catálogo, existente o nuevo (nunca "Público General").
+  // No se escribe nada hasta que todas las validaciones pasen.
   var capturado = cot.clienteId ? null : mpDatosClienteCapturado();
-  if(saldoPendiente > 0 && !cot.clienteId && !(capturado && capturado.id)) {
+  if(!cot.clienteId && !(capturado && capturado.id)) {
     creandoPedido = false;
-    showToast('⚠️ Hay saldo a crédito pero no hay cliente registrado — búscalo o créalo primero');
+    showToast(capturado ? '⚠️ Cliente nuevo: captura su teléfono (10 dígitos) para darlo de alta' : '⚠️ Falta el cliente: elige uno registrado o escribe el nombre del nuevo');
+    var campoFalta = capturado ? campoTelefono : document.getElementById('mp-cliente-nombre');
+    if(campoFalta) { campoFalta.style.borderColor = '#EF4444'; campoFalta.focus(); }
     return;
   }
 
@@ -18454,6 +18475,7 @@ function poConvertirANota(id) {
     set('mp-tipo', p.modoEntrega === 'recoge' ? 'recoger' : 'propia');
     var campoNombre = document.getElementById('mp-cliente-nombre');
     if(campoNombre && !campoNombre.value.trim() && p.cliente && p.cliente.nombre) campoNombre.value = p.cliente.nombre;
+    mpEstadoCliente();
     set('mp-pago', p.canal === 'shopify' ? 'shopify' : 'stripe');
     actualizarAnticipoPorFormaPago(cot.total || 0);
     set('mp-anticipo', cot.total || 0);
