@@ -15482,6 +15482,7 @@ function quitarLigaNC() {
 
 // ════ TICKETS DE MOSTRADOR — venta rápida presencial (TK-XXX) ════
 var ticketsCache = [];
+var ticketConsultado = null;   // ticket abierto desde Consultas que no es de hoy (ticketsCache solo trae los de hoy)
 var ticketProductos = [];
 var ticketClienteSel = null;
 var creandoTicket = false;
@@ -16054,15 +16055,35 @@ function renderListaTickets() {
     '</table></div>';
 }
 
-function abrirDetalleTicket(docId) {
+function buscarTicketCargado(docId) {
   var t = ticketsCache.find(function(x){ return x._docId === docId; });
+  if(!t && ticketConsultado && ticketConsultado._docId === docId) t = ticketConsultado;
+  return t;
+}
+
+// Abre el ticket encima de Consultas, sea de la fecha que sea: se cierra y se sigue en la misma búsqueda.
+// Los que no son de hoy van aparte para no sumarse al total del día.
+function abrirTicketDesdeConsulta(docId) {
+  if(!db || !docId) return;
+  db.collection('tickets').doc(docId).get().then(function(doc){
+    if(!doc.exists) { showToast('⚠️ No se encontró ese ticket'); return; }
+    var ticket = Object.assign({_docId:doc.id}, doc.data());
+    var pos = ticketsCache.findIndex(function(x){ return x._docId === doc.id; });
+    if(pos >= 0) ticketsCache[pos] = ticket; else ticketConsultado = ticket;
+    abrirDetalleTicket(doc.id);
+  }).catch(function(e){ console.log('Error abriendo el ticket desde Consultas:', e); showToast('⚠️ No se pudo abrir el ticket'); });
+}
+
+function abrirDetalleTicket(docId) {
+  var t = buscarTicketCargado(docId);
   if(!t) return;
   var cancelado = t.status === 'cancelado';
   var filas = (t.productos || []).map(function(p){
     return '<div class="cot-meta">'+p.cant+' × '+p.desc+' — '+fmtMoney((p.cant||0)*(p.precio||0))+'</div>';
   }).join('');
+  // Solo se cancela el mismo día: uno anterior ya entró en un corte de caja
   var cancelBtn = !cancelado
-    ? '<button class="btn btn-gris" onclick="cancelarTicket(\''+t._docId+'\');document.getElementById(\'modal-detalle-tk\').remove();" style="font-size:10px;padding:5px 10px;background:#FEE2E2;color:#DC2626;">❌ Cancelar</button>'
+    ? t.fecha !== fechaISOLocal() ? '' : '<button class="btn btn-gris" onclick="cancelarTicket(\''+t._docId+'\');document.getElementById(\'modal-detalle-tk\').remove();" style="font-size:10px;padding:5px 10px;background:#FEE2E2;color:#DC2626;">❌ Cancelar</button>'
     : '<span style="font-size:11px;color:#DC2626;font-weight:700;">CANCELADO</span>';
 
   var existente = document.getElementById('modal-detalle-tk');
@@ -16076,10 +16097,12 @@ function abrirDetalleTicket(docId) {
         '<div style="font-family:\'Bebas Neue\',sans-serif;font-size:22px;letter-spacing:1px;">'+t.folio+' · '+t.cliente+'</div>' +
         '<div class="cot-total">'+fmtMoney(t.total||0)+'</div>' +
       '</div>' +
-      '<div class="cot-meta" style="margin-bottom:8px;">'+labelMetodoPago(t.metodoPago)+(t.razonSocial ? ' · '+t.razonSocial : '')+' · '+t.fecha+'</div>' +
+      '<div style="font-size:13px;font-weight:700;margin-bottom:4px;">Forma de pago: '+labelMetodoPago(t.metodoPago)+(t.razonSocial ? ' · '+t.razonSocial : '')+'</div>' +
+      (corteNum(t.saldoFavorAplicado) > 0.004 && t.metodoPago !== 'nota_credito' ? '<div class="cot-meta">🧾 Nota de crédito aplicada: '+fmtMoney(corteNum(t.saldoFavorAplicado))+'</div>' : '') +
+      '<div class="cot-meta" style="margin-bottom:8px;">'+t.fecha+(t.usuario ? ' · Atendió: '+t.usuario : '')+'</div>' +
       filas +
       '<div style="margin-top:14px;display:flex;gap:6px;flex-wrap:wrap;">' +
-        '<button class="btn btn-naranja" onclick="imprimirTicketVenta(ticketsCache.find(function(x){return x._docId===\''+t._docId+'\';}))" style="font-size:11px;padding:7px 12px;">🖨️ Imprimir ticket</button>' +
+        '<button class="btn btn-naranja" onclick="imprimirTicketVenta(buscarTicketCargado(\''+t._docId+'\'))" style="font-size:11px;padding:7px 12px;">🖨️ Imprimir ticket</button>' +
         (!cancelado && puedeCrearNC() && ticketEsDeCliente(t) ? '<button class="btn btn-gris" onclick="ncDesdeTicket(\''+t._docId+'\');document.getElementById(\'modal-detalle-tk\').remove();" style="font-size:11px;padding:7px 12px;">🧾 Nota de crédito</button>' : '') +
         cancelBtn +
       '</div>' +
@@ -16097,7 +16120,7 @@ function ticketEsDeCliente(t) {
 }
 function ncDesdeTicket(docId) {
   if(!puedeCrearNC()) { showToast('⚠️ Sin permisos para crear notas de crédito'); return; }
-  var t = ticketsCache.find(function(x){ return x._docId === docId; });
+  var t = buscarTicketCargado(docId);
   if(!t) return;
   if(t.status === 'cancelado') { showToast('Ese ticket está cancelado'); return; }
   if(!ticketEsDeCliente(t)) { showToast('⚠️ Las notas de crédito solo van en tickets a nombre de un cliente'); return; }
@@ -16108,7 +16131,7 @@ function ncDesdeTicket(docId) {
 }
 
 function cancelarTicket(docId) {
-  var t = ticketsCache.find(function(x){ return x._docId === docId; });
+  var t = buscarTicketCargado(docId);
   if(!t || !db) return;
   if(t.status === 'cancelado') { showToast('Ese ticket ya está cancelado'); return; }
   if(!confirm('¿Cancelar este ticket? Se revertirá el inventario.' + (corteNum(t.saldoFavorAplicado) > 0.004 ? '\n\nSe pagó con saldo a favor (' + fmtMoney(t.saldoFavorAplicado) + '): al cancelarlo ese saldo regresa al cliente.' : ''))) return;
@@ -16125,6 +16148,8 @@ function cancelarTicket(docId) {
       actualizarCacheLocalInventario(t.inventarioDeltas || {}, +1);
       t.status = 'cancelado';
       if(rest) t.saldoFavorRestituido = rest.monto;
+      var filaCons = consultasCache.find(function(r){ return r.tipo === 'TK' && r.docId === docId; });
+      if(filaCons) { filaCons.estado = 'Cancelado'; filaCons.estadoNorm = 'cancelado'; buscarConsultas(); }
       // Cancelar la cuenta por cobrar ligada, si quedó saldo pendiente —
       // mismo criterio que cancelarPedido().
       return db.collection('cuentas_cobrar').where('pedidoId','==',docId).get().then(function(snap){
@@ -16177,7 +16202,7 @@ function armarConsultasCache(cotSnap, pedSnap, tkSnap) {
       cliente: c.cliente || '', total: c.total || 0,
       estado: c.status || 'pendiente',
       estadoNorm: c.status === 'pendiente' ? 'pendiente' : (c.status || ''),
-      pago: c.pago || '', pagoNorm: pagoNormDeRegistro(c.pago, c.tipoTarjeta),
+      pago: c.pago || '', pagoTexto: labelMetodoPago(c.pago), pagoNorm: pagoNormDeRegistro(c.pago, c.tipoTarjeta),
       fecha: fechaAISO(c.fecha || ''), timestamp: c.timestamp || 0,
       productos: c.productos || [],
       texto: normalizar((c.cliente||'') + ' ' + c.folio + ' ' + (c.productos||[]).map(function(p){return p.desc+' '+(p.clave||'');}).join(' '))
@@ -16192,7 +16217,7 @@ function armarConsultasCache(cotSnap, pedSnap, tkSnap) {
       cliente: p.cliente || p.c || '', total: p.m || 0,
       estado: (STATUS_PEDIDO[estado] ? STATUS_PEDIDO[estado].label : estado),
       estadoNorm: estado === 'entregado' ? 'entregado' : (estado === 'cancelado' ? 'cancelado' : 'pendiente'),
-      pago: p.pago || '', pagoNorm: pagoNormDeRegistro(p.pago, p.tipoTarjeta),
+      pago: p.pago || '', pagoTexto: etiquetaPagoNotaVenta(p), pagoNorm: pagoNormDeRegistro(p.pago, p.tipoTarjeta),
       fecha: fechaAISO(p.fecha || ''), timestamp: p.timestamp || 0,
       productos: p.productos || [],
       texto: normalizar((p.cliente||p.c||'') + ' ' + (p.id||'') + ' ' + (p.p||'') + ' ' + (p.productos||[]).map(function(x){return x.clave||'';}).join(' '))
@@ -16206,7 +16231,7 @@ function armarConsultasCache(cotSnap, pedSnap, tkSnap) {
       cliente: t.cliente || '', total: t.total || 0,
       estado: t.status === 'cancelado' ? 'Cancelado' : 'Activo',
       estadoNorm: t.status === 'cancelado' ? 'cancelado' : 'entregado',
-      pago: t.metodoPago || '', pagoNorm: pagoNormDeRegistro(null, null, t.metodoPago),
+      pago: t.metodoPago || '', pagoTexto: labelMetodoPago(t.metodoPago), pagoNorm: pagoNormDeRegistro(null, null, t.metodoPago),
       fecha: fechaAISO(t.fecha || ''), timestamp: t.timestamp || 0,
       productos: t.productos || [],
       texto: normalizar((t.cliente||'') + ' ' + (t.folio||'') + ' ' + (t.productos||[]).map(function(p){return p.desc+' '+(p.clave||'');}).join(' '))
@@ -16353,19 +16378,20 @@ function buscarConsultas() {
       '<td style="padding:8px 10px;">'+r.cliente+'</td>' +
       '<td style="padding:8px 10px;">'+(r._productoMatch||'—')+'</td>' +
       '<td style="padding:8px 10px;text-align:right;font-weight:700;">'+fmtMoney(r.total)+'</td>' +
+      '<td style="padding:8px 10px;">'+r.pagoTexto+'</td>' +
       '<td style="padding:8px 10px;">'+r.estado+'</td>' +
       '<td style="padding:8px 10px;">'+r.fecha+'</td>' +
     '</tr>';
   }).join('');
-  cont.innerHTML = '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:680px;">' +
-    '<thead><tr style="background:#1A1A1A;color:#fff;text-align:left;"><th style="padding:8px 10px;">Tipo</th><th style="padding:8px 10px;">Folio</th><th style="padding:8px 10px;">Cliente</th><th style="padding:8px 10px;">Producto</th><th style="padding:8px 10px;text-align:right;">Total</th><th style="padding:8px 10px;">Estado</th><th style="padding:8px 10px;">Fecha</th></tr></thead>' +
+  cont.innerHTML = '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:780px;">' +
+    '<thead><tr style="background:#1A1A1A;color:#fff;text-align:left;"><th style="padding:8px 10px;">Tipo</th><th style="padding:8px 10px;">Folio</th><th style="padding:8px 10px;">Cliente</th><th style="padding:8px 10px;">Producto</th><th style="padding:8px 10px;text-align:right;">Total</th><th style="padding:8px 10px;">Forma de pago</th><th style="padding:8px 10px;">Estado</th><th style="padding:8px 10px;">Fecha</th></tr></thead>' +
     '<tbody>' + filas + '</tbody></table></div>';
 }
 
 function abrirDetalleConsulta(tipo, docId) {
   if(tipo === 'NV') { switchTab('pedidos', document.getElementById('tab-ventas-btn')); setTimeout(function(){ abrirDetalleNotaVenta(docId); }, 300); return; }
   if(tipo === 'COT') { switchTab('seguimiento', document.getElementById('tab-ventas-btn')); return; }
-  if(tipo === 'TK') { switchTab('tickets', document.getElementById('tab-ventas-btn')); return; }
+  if(tipo === 'TK') { abrirTicketDesdeConsulta(docId); return; }
 }
 
 // ════ FACTURACIÓN — Pendiente 7: datos listos para copiar + estado por pedido ════
